@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { HeartHandshake, Plus, Receipt, Sparkles, Trash2, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,8 +17,15 @@ import { useOrganisation } from "@/hooks/use-organisation";
 import { useShiftTypes } from "@/hooks/use-shift-types";
 import { EMPTY_SETUP, ShiftSetupFields, setupIsEmpty, setupToDetails, type SetupValue } from "@/components/shifts/shift-setup-fields";
 import { minWorkers, occurrenceDates, ratioCapacity } from "@/lib/recurrence";
-import { parseRpcError, shiftRpc, type ShiftBlock } from "@/lib/shift-rpc";
-import { money } from "@/lib/format";
+import { parseRpcError, shiftRpc, type ShiftBlock, type StaffSuggestion } from "@/lib/shift-rpc";
+import { money, zonedToIso } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+const BILLING = [
+  { id: "standard" as const, icon: Receipt, label: "Worked and billed", hint: "The usual: staff work it, the client is billed" },
+  { id: "cover" as const, icon: HeartHandshake, label: "Care cover", hint: "Staff work it and are paid; nobody is billed (shared living, respite)" },
+  { id: "billing" as const, icon: Receipt, label: "Billing only", hint: "The client is billed; nobody works it" },
+];
 
 const WEEKDAYS = [
   [1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [7, "Sun"],
@@ -92,6 +99,29 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
   const [setup, setSetup] = useState<SetupValue>(copy?.setup ?? EMPTY_SETUP);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [billing, setBilling] = useState<"standard" | "cover" | "billing">("standard");
+  const [suggested, setSuggested] = useState<StaffSuggestion[] | null>(null);
+
+  // Best fits for the first block, refreshed as the time, clients or picks change.
+  const first = blocks[0];
+  const clientKey = clientIds.join(",");
+  const workerKey = workerIds.join(",");
+  useEffect(() => {
+    if (!isOpen || billing === "billing" || !date || !first?.start_time || !first?.end_time) { setSuggested(null); return; }
+    let live = true;
+    const t = setTimeout(async () => {
+      const start = zonedToIso(`${date}T${first.start_time}`, org.timezone);
+      let end = zonedToIso(`${date}T${first.end_time}`, org.timezone);
+      if (new Date(end) <= new Date(start)) end = new Date(new Date(end).getTime() + 86_400_000).toISOString();
+      try {
+        const r = await shiftRpc.suggestFor({ start, end, clients: clientKey ? clientKey.split(",") : [], sleepover: !!first.is_sleepover, exclude: workerKey ? workerKey.split(",") : [], limit: 5 });
+        if (live) setSuggested(r);
+      } catch {
+        if (live) setSuggested(null);
+      }
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [isOpen, billing, date, first?.start_time, first?.end_time, first?.is_sleepover, clientKey, workerKey, org.timezone]);
 
   const rule = useMemo(
     () => ({
@@ -107,7 +137,7 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
 
   const needed = minWorkers(ratio, Math.max(clientIds.length, 1));
   const ratioProblem =
-    clientIds.length > ratioCapacity(ratio) * Math.max(workerIds.length, 1)
+    billing !== "billing" && clientIds.length > ratioCapacity(ratio) * Math.max(workerIds.length, 1)
       ? `${clientIds.length} clients at ${ratio} need at least ${needed} worker${needed > 1 ? "s" : ""} (or a wider ratio).`
       : null;
 
@@ -146,7 +176,7 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
     setBusy(true);
     try {
       const res = await shiftRpc.create({
-        client_ids: clientIds, worker_ids: workerIds, site_id: siteId || null, ratio, support_family: family || null,
+        client_ids: clientIds, worker_ids: billing === "billing" ? [] : workerIds, site_id: siteId || null, ratio, support_family: family || null, billing,
         date, blocks, geofence_required: geofence === "default" ? null : geofence === "yes", notes: setup.instructions.trim() || undefined,
         skip_conflicts: skipConflicts,
         repeat: { freq, interval, weekdays: freq === "weekly" ? weekdays : undefined,
@@ -184,6 +214,15 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
         </DialogHeader>
 
         <div className="grid gap-5">
+          <div role="radiogroup" aria-label="How these shifts are billed" className="grid gap-1.5 sm:grid-cols-3">
+            {BILLING.map((b) => (
+              <button key={b.id} type="button" role="radio" aria-checked={billing === b.id} title={b.hint} onClick={() => setBilling(b.id)}
+                className={cn("rounded-lg border px-2.5 py-1.5 text-left", billing === b.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/60")}>
+                <span className="flex items-center gap-1.5 text-sm font-medium"><b.icon className="h-3.5 w-3.5 text-primary" />{b.label}</span>
+                <span className="block text-[11px] leading-snug text-muted-foreground">{b.hint}</span>
+              </button>
+            ))}
+          </div>
           <div className="grid gap-4 md:grid-cols-2">
             <section className="space-y-2">
               <Label>Participants ({clientIds.length})</Label>
@@ -198,7 +237,25 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
               </ScrollArea>
             </section>
             <section className="space-y-2">
-              <Label>Support workers ({workerIds.length}) <span className="font-normal text-muted-foreground">leave empty to offer later</span></Label>
+              <Label>Support workers ({billing === "billing" ? 0 : workerIds.length}) <span className="font-normal text-muted-foreground">{billing === "billing" ? "nobody works a billing shift" : "leave empty to offer later"}</span></Label>
+              {billing === "billing" ? (
+                <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Billing shifts carry the client&apos;s supports for the invoice. Roster staff on care cover shifts so they&apos;re paid without billing twice.</p>
+              ) : (<>
+              {suggested && suggested.length > 0 && (
+                <div className="rounded-md border border-primary/20 bg-primary/5 p-2">
+                  <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-primary"><Sparkles className="h-3.5 w-3.5" />Free and a good fit{blocks.length > 1 ? " for the first block" : ""}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {suggested.map((s) => (
+                      <button key={s.caregiver_id} type="button" title={s.reasons.join(" · ")} onClick={() => setWorkerIds((w) => [...w, s.caregiver_id])}
+                        className="flex items-center gap-1 rounded-full border bg-card px-2 py-0.5 text-xs hover:border-primary">
+                        <UserPlus className="h-3 w-3 text-primary" />{s.name}
+                        {s.on_team && <span className="rounded-full bg-emerald-100 px-1 text-[10px] font-semibold text-emerald-800">team</span>}
+                        <span className="text-muted-foreground">{s.hours_this_week}h</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <Input placeholder="Search workers" value={workerFilter} onChange={(e) => setWorkerFilter(e.target.value)} />
               <ScrollArea className="h-40 rounded-md border p-2">
                 {filteredWorkers.map((c) => (
@@ -208,6 +265,7 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
                   </label>
                 ))}
               </ScrollArea>
+              </>)}
             </section>
           </div>
 

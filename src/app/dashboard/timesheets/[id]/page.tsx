@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Check } from "lucide-react";
+import { ArrowLeft, Check, Timer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +19,7 @@ import { formatWhen, money } from "@/lib/format";
 
 type Line = {
   id: string; start_time: string; end_time: string; status: string; approved_at: string | null;
-  approval_status: string; clientName: string; hours: number | null; pay: number | null;
+  approval_status: string; clientName: string; hours: number | null; pay: number | null; overtime: boolean;
 };
 
 export default function TimesheetDetailPage() {
@@ -41,7 +41,7 @@ export default function TimesheetDetailPage() {
     if (!timesheet || !period) return;
     const { data, error } = await supabase
       .from("shifts")
-      .select("id,start_time,end_time,status,approved_at,approval_status,clients(first_name,last_name),shift_workers!inner(caregiver_id,approved_hours,hours_worked,pay_amount)")
+      .select("id,start_time,end_time,status,approved_at,approval_status,clients(first_name,last_name),shift_workers!inner(caregiver_id,approved_hours,hours_worked,pay_amount,overtime)")
       .eq("shift_workers.caregiver_id", timesheet.caregiverId)
       .eq("deleted", false)
       .gte("date", period.periodStart)
@@ -58,7 +58,7 @@ export default function TimesheetDetailPage() {
           id: s.id, start_time: s.start_time, end_time: s.end_time, status: s.status, approved_at: s.approved_at,
           approval_status: s.approval_status,
           clientName: s.clients ? `${s.clients.first_name} ${s.clients.last_name}` : "",
-          hours: w.approved_hours ?? w.hours_worked, pay: w.pay_amount,
+          hours: w.approved_hours ?? w.hours_worked, pay: w.pay_amount, overtime: !!w.overtime,
         };
       })
     );
@@ -100,11 +100,12 @@ export default function TimesheetDetailPage() {
         <Badge variant="secondary">{timesheet.status}</Badge>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {[
           ["Approved shifts", String(total?.completedShifts ?? 0)],
           ["To approve", String((total?.pendingShifts ?? 0) + (total?.inProgressShifts ?? 0))],
           ["Approved hours", (total?.approvedHours ?? 0).toFixed(2)],
+          ["Travel paid back", `${money(total?.travelPay ?? 0)} · ${(total?.travelKm ?? 0).toFixed(1)} km`],
           ["Gross pay", money(total?.totalGross ?? 0)],
         ].map(([k, v]) => (
           <Card key={k}><CardContent className="p-4"><div className="text-xs text-muted-foreground">{k}</div><div className="text-xl font-semibold">{v}</div></CardContent></Card>
@@ -124,7 +125,7 @@ export default function TimesheetDetailPage() {
               {lines.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell>{formatWhen(l.start_time)}</TableCell>
-                  <TableCell>{l.clientName}</TableCell>
+                  <TableCell>{l.clientName}{l.overtime && <Badge variant="outline" className="ml-2 h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}</TableCell>
                   <TableCell><Badge variant="outline">{l.approved_at ? "Approved" : l.status}</Badge></TableCell>
                   <TableCell className="text-right">{l.hours != null ? Number(l.hours).toFixed(2) : "-"}</TableCell>
                   <TableCell className="text-right">{l.pay != null ? money(l.pay) : "-"}</TableCell>

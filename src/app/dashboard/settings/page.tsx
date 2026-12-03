@@ -10,6 +10,7 @@ import { EmailNoticesCard } from "@/components/settings/email-notices-card";
 import { TeamsCard } from "@/components/settings/teams-card";
 import { CategoriesCard } from "@/components/settings/categories-card";
 import { DraftRosteringCard } from "@/components/settings/draft-rostering-card";
+import { FleetCard } from "@/components/settings/fleet-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -280,6 +281,7 @@ function SettingsInner() {
             <EmailNoticesCard value={draft.emailNotices} onChange={(v) => set("emailNotices", v)} readOnly={ro} />
           </div>
           <div className="mt-4"><ShiftTypesCard canEdit={!ro} /></div>
+          <FleetCard readOnly={ro} />
         </TabsContent>
 
         <TabsContent value="people" className="space-y-4">
@@ -323,6 +325,20 @@ function SettingsInner() {
               <div><Label>First day of a pay period</Label><Input type="date" disabled={ro} defaultValue={payroll?.fortnightAnchor} key={payroll?.fortnightAnchor} onBlur={(e) => e.target.value && void savePayroll({ fortnightAnchor: e.target.value }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
               <div><Label>Short-notice cancellation billed (%)</Label><Input type="number" min={0} max={100} disabled={ro} defaultValue={payroll?.cancellationBillablePercent} key={`c${payroll?.cancellationBillablePercent}`} onBlur={(e) => void savePayroll({ cancellationBillablePercent: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
               <p className="self-end text-xs text-muted-foreground">Changes here save when you leave the field.</p>
+            </CardContent>
+          </Card>
+          <Card className="mt-4">
+            <CardHeader>
+              <CardTitle>Overtime and travel</CardTitle>
+              <CardDescription>Overtime is tagged per person on a shift (Overtime button on the shift) and paid on top of their hours. Own-car trips are paid back per km with the timesheet; company vehicle trips aren't.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-3">
+              <div><Label>Overtime premium (%)</Label><Input type="number" min={0} max={200} step={5} disabled={ro} defaultValue={payroll?.overtimePercent} key={`o${payroll?.overtimePercent}`} onBlur={(e) => void savePayroll({ overtimePercent: Math.min(200, Math.max(0, Number(e.target.value) || 0)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} />
+                <p className="mt-1 text-xs text-muted-foreground">50 = time and a half, 100 = double time.</p></div>
+              <div><Label>Overtime export code</Label><Input maxLength={30} disabled={ro} defaultValue={payroll?.overtimeCode ?? ""} key={`oc${payroll?.overtimeCode}`} placeholder="e.g. OT150" onBlur={(e) => void savePayroll({ overtimeCode: e.target.value.trim() || null }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} />
+                <p className="mt-1 text-xs text-muted-foreground">For your payroll system.</p></div>
+              <div><Label>Own car, paid back per km ($)</Label><Input type="number" min={0} max={5} step={0.01} disabled={ro} defaultValue={payroll?.kmRate} key={`k${payroll?.kmRate}`} onBlur={(e) => void savePayroll({ kmRate: Math.min(5, Math.max(0, Number(e.target.value) || 0)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} />
+                <p className="mt-1 text-xs text-muted-foreground">New trips use the new rate; trips already logged keep theirs.</p></div>
             </CardContent>
           </Card>
         </TabsContent>

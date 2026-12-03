@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
-  FilePen, Hourglass, Megaphone, MonitorSmartphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
+  FilePen, HeartHandshake, Hourglass, Megaphone, MonitorSmartphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -78,7 +78,17 @@ const ACTIONS: Record<string, string> = {
   shift_listed: "Put on the job board",
   roster_copied: "Copied from another shift",
   kiosk_note: "Note from the site display",
+  billing_mode: "Billing changed",
+  house_planned: "Made by the house planner",
+  overtime_on: "Tagged as overtime",
+  overtime_off: "Overtime tag removed",
+  trip_corrected: "Trip distance corrected",
 };
+const BILLING_MODES = [
+  { id: "standard", icon: Receipt, title: "Worked and billed", body: "Staff work it and the client is billed." },
+  { id: "cover", icon: HeartHandshake, title: "Care cover", body: "Staff work it and are paid. Nobody is billed (the billing shift covers it)." },
+  { id: "billing", icon: Receipt, title: "Billing only", body: "The client is billed. Nobody works it." },
+] as const;
 const KIOSK_KIND: Record<string, string> = {
   progress: "Progress", handover: "Handover", enquiry: "Enquiry", feedback: "Feedback", incident: "Incident", injury: "Injury",
 };
@@ -108,6 +118,7 @@ export default function ShiftDetailSheet({
   const [splitItem, setSplitItem] = useState("");
   const [splitSleepover, setSplitSleepover] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [billingOpen, setBillingOpen] = useState(false);
   const [advertising, setAdvertising] = useState(false);
   const [copying, setCopying] = useState(false);
   // Bumped on every Copy so the dialog starts fresh, while staying mounted so closing it releases the page lock.
@@ -124,7 +135,7 @@ export default function ShiftDetailSheet({
   const [funding, setFunding] = useState<FundingPosition[] | null>(null);
   const formKeys = useRef<{ when?: string; edit?: string; setup?: string }>({});
   // Opening or closing the sheet discards unsaved edits. Declared before the loading effect so it runs first.
-  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); setFunding(null); }, [shiftId]);
+  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); setFunding(null); setBillingOpen(false); }, [shiftId]);
   const [suggested, setSuggested] = useState<WorkerSuggestion[] | null>(null);
 
   const tz = org.timezone;
@@ -380,6 +391,34 @@ export default function ShiftDetailSheet({
                 </div>
               )}
 
+              {(shift.billing ?? "standard") === "standard" && !billingOpen ? (editable && !started && !cancelled && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Receipt className="h-3.5 w-3.5" />Worked and billed.
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={() => setBillingOpen(true)}>Change</button>
+                  <span className="hidden sm:inline">(care cover or billing only, for shared living and respite)</span></p>
+              )) : !cancelled && (
+                <div className={cn("rounded-xl border p-3", shift.billing === "billing" && "border-violet-200 bg-violet-50/60 dark:border-violet-900 dark:bg-violet-950/30")}>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">How it&apos;s billed</p>
+                  <div role="radiogroup" aria-label="How this shift is billed" className="grid gap-1.5 sm:grid-cols-3">
+                    {BILLING_MODES.map((m) => {
+                      const on = (shift.billing ?? "standard") === m.id;
+                      const blocked = m.id === "billing" && workerIds.length > 0;
+                      return (
+                        <button key={m.id} type="button" role="radio" aria-checked={on} disabled={!editable || started || busy || on || blocked}
+                          title={blocked ? "Take the staff off first: nobody works a billing shift" : undefined}
+                          onClick={() => run(m.id === "billing" ? "Now a billing shift" : m.id === "cover" ? "Now care cover (not billed)" : "Worked and billed", async () => {
+                            await shiftRpc.setBillingMode(await idsInScope(), m.id);
+                          })}
+                          className={cn("rounded-lg border p-2 text-left transition-colors disabled:cursor-default",
+                            on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/60 disabled:opacity-50")}>
+                          <span className="flex items-center gap-1.5 text-sm font-medium"><m.icon className="h-3.5 w-3.5 text-primary" />{m.title}</span>
+                          <span className="block text-[11px] leading-snug text-muted-foreground">{m.body}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {approved && (
                 <p className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0" />
@@ -469,6 +508,11 @@ export default function ShiftDetailSheet({
                     )}
                   </section>
 
+                  {shift.billing === "billing" ? (
+                    <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+                      Nobody works a billing shift. Staff are rostered on the house&apos;s care cover shifts, so their hours are paid without billing the client twice.
+                    </p>
+                  ) : (
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Staff ({workerIds.length} of {shift.required_workers})</h3>
                     {(shift.shift_workers ?? []).map((w: any) => (
@@ -478,10 +522,20 @@ export default function ShiftDetailSheet({
                             {w.caregivers?.name} <span className="text-xs font-normal text-muted-foreground">{w.role}</span>
                             {w.confirmation === "pending" && <Badge variant="outline" className="h-5 gap-1 border-amber-300 px-1.5 text-[10px] text-amber-800"><Hourglass className="h-3 w-3" />Awaiting confirmation</Badge>}
                             {w.confirmation === "confirmed" && <Badge variant="outline" className="h-5 gap-1 border-emerald-300 px-1.5 text-[10px] text-emerald-700"><UserCheck className="h-3 w-3" />Confirmed</Badge>}
+                            {w.overtime && <Badge variant="outline" className="h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}
                           </span>
+                          <span className="flex items-center">
+                          {!approved && !shift.deleted && !cancelled && (
+                            <Button size="sm" variant="ghost" className={cn("h-7 px-2 text-xs", w.overtime && "text-purple-700")} disabled={busy} aria-pressed={!!w.overtime}
+                              title="Pay this person's hours on this shift at the overtime rate"
+                              onClick={() => run(w.overtime ? "Overtime tag removed" : "Tagged as overtime", () => shiftRpc.setOvertime(shift.id, w.caregiver_id, !w.overtime))}>
+                              <Timer className="mr-1 h-3.5 w-3.5" />{w.overtime ? "Overtime on" : "Overtime"}
+                            </Button>
+                          )}
                           {editable && !w.clock_in_time && (
                             <Button size="icon" variant="ghost" aria-label={`Unassign ${w.caregivers?.name ?? "staff"}`} disabled={busy} onClick={() => run("Staff unassigned", () => shiftRpc.removeWorker(shift.id, w.caregiver_id, scope))}><UserMinus className="h-4 w-4" /></Button>
                           )}
+                          </span>
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {w.clock_in_time ? `In ${formatTime(w.clock_in_time, tz)}${w.clock_in_distance_m != null ? ` (${w.clock_in_distance_m} m from address)` : ""}` : "Not started"}
@@ -569,6 +623,7 @@ export default function ShiftDetailSheet({
                       </label>
                     )}
                   </section>
+                  )}
 
                   <section className="space-y-3 rounded-xl border p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">

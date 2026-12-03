@@ -16,9 +16,12 @@ export type RosterFilters = {
   types: string[];
   sites: string[];
   quick: QuickFilter;
+  /** work: hide billing-only shifts. billing: only them. */
+  billing?: BillingFilter;
 };
+export type BillingFilter = "all" | "work" | "billing";
 
-export const EMPTY_FILTERS: RosterFilters = { people: [], statuses: [], types: [], sites: [], quick: "all" };
+export const EMPTY_FILTERS: RosterFilters = { people: [], statuses: [], types: [], sites: [], quick: "all", billing: "all" };
 
 /** Status groups people think in, rather than the raw database statuses. */
 export const STATUS_GROUPS: { id: string; label: string; test: (s: Shift) => boolean }[] = [
@@ -102,11 +105,13 @@ export function matchesFilters(s: Shift, f: RosterFilters, typeOf: (s: Shift) =>
   if (f.sites.length && !f.sites.includes(s.siteId ?? "none")) return false;
   if (f.quick === "open" && staffShort(s) === 0) return false;
   if (f.quick === "attention" && attentionReasons(s).length === 0) return false;
+  if (f.billing === "work" && s.billing === "billing") return false;
+  if (f.billing === "billing" && s.billing !== "billing") return false;
   return true;
 }
 
 export const filterCount = (f: RosterFilters) =>
-  f.people.length + f.statuses.length + f.types.length + f.sites.length + (f.quick === "all" ? 0 : 1);
+  f.people.length + f.statuses.length + f.types.length + f.sites.length + (f.quick === "all" ? 0 : 1) + (f.billing && f.billing !== "all" ? 1 : 0);
 
 /**
  * Lanes for the day timeline: shifts that overlap in time sit on separate lanes so none hide each

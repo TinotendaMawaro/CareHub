@@ -38,6 +38,7 @@ const DEFAULT_ORG: Organisation = {
   handbackEnabled: false,
   handbackHours: 48,
   handbackToBoard: false,
+  tripOdometerRequired: false,
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -85,6 +86,7 @@ export function mapOrganisation(r: any): Organisation {
     handbackEnabled: !!r.handback_enabled,
     handbackHours: Math.max(0, Math.min(720, Number(r.handback_hours ?? 48))),
     handbackToBoard: !!r.handback_to_board,
+    tripOdometerRequired: !!r.trip_odometer_required,
   };
 }
 
@@ -105,6 +107,7 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     clientTypes: "client_types", jobTitles: "job_titles", advertAutoAssign: "advert_auto_assign",
     // draftRostering is changed only through set_draft_rostering, which also publishes or holds back shifts
     handbackEnabled: "handback_enabled", handbackHours: "handback_hours", handbackToBoard: "handback_to_board",
+    tripOdometerRequired: "trip_odometer_required",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;

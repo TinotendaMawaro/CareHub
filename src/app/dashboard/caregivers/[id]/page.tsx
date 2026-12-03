@@ -24,6 +24,9 @@ import { useAuth } from "@/hooks/use-auth";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import Link from "next/link";
 import { CategoryField } from "@/components/app/category-field";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
 
 export default function CaregiverProfilePage() {
   const params = useParams();
@@ -33,6 +36,7 @@ export default function CaregiverProfilePage() {
   const { timesheets, loading } = useTimesheets(caregiverId);
   const [totals, setTotals] = useState<Record<string, any>>({});
   const { isAdmin } = useAuth();
+  const { toast } = useToast();
   const { shifts, caregivers: allCaregivers } = useShifts();
   const caregiverShifts = useMemo(() => shifts.filter((s) => s.caregiverId === caregiverId), [shifts, caregiverId]);
 
@@ -184,6 +188,18 @@ export default function CaregiverProfilePage() {
                 <p className="font-medium">{caregiver.experience} years</p>
               </div>
               <CategoryField kind="staff" id={caregiver.id} />
+              <div>
+                <Label htmlFor="max-hours">Most hours a week</Label>
+                <Input id="max-hours" type="number" min={1} max={100} step={0.5} className="mt-1 w-32" placeholder="No limit"
+                  defaultValue={caregiver.maxWeeklyHours ?? ""} key={`mh${caregiver.maxWeeklyHours}`}
+                  onBlur={async (e) => {
+                    const v = e.target.value.trim() === "" ? null : Math.min(100, Math.max(1, Number(e.target.value)));
+                    if (v === (caregiver.maxWeeklyHours ?? null) || (v !== null && Number.isNaN(v))) return;
+                    const { error } = await supabase.from("caregivers").update({ max_weekly_hours: v }).eq("id", caregiver.id);
+                    toast(error ? { title: "Could not save", description: error.message, variant: "destructive" } : { title: v ? `Limit set to ${v} hours a week` : "No weekly limit" });
+                  }} />
+                <p className="mt-1 text-xs text-muted-foreground">Staff suggestions leave {caregiver.name.split(" ")[0]} out once a shift would take them past this.</p>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

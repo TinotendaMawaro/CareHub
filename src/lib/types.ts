@@ -45,6 +45,8 @@ export type Caregiver = {
   profilePictureUrl?: string;
   fcmToken?: string;
   contractStatus: 'Active' | 'Terminated' | 'Suspended';
+  /** Suggestions leave this person out once a shift would take them past it. */
+  maxWeeklyHours?: number | null;
   currentShiftId?: string;
   evvCompliance: 'On Location' | 'Off Location' | 'Unknown';
   clientsWorkedWith: string[]; // client IDs
@@ -105,7 +107,11 @@ export type Shift = {
   published?: boolean;
   /** Staff may hand this shift back in the app (when the organisation allows hand-backs). */
   allowHandback?: boolean;
+  /** standard: worked and billed. cover: worked, never billed (shared-living care). billing: billed, nobody works it. */
+  billing?: ShiftBilling;
 };
+
+export type ShiftBilling = 'standard' | 'cover' | 'billing';
 
 export type ShiftType = {
   id: string; name: string; colour: string; isDefault: boolean; sort: number;
@@ -413,6 +419,11 @@ export type PayrollSettings = {
   varianceFlagMinutes: number;
   ordinaryHoursFlag: number;
   cancellationBillablePercent: number;
+  /** Extra paid on hours tagged as overtime, e.g. 50 = time and a half. */
+  overtimePercent: number;
+  overtimeCode?: string | null;
+  /** Paid back per km for trips in a person's own car. */
+  kmRate: number;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -462,6 +473,9 @@ export type TimesheetTotal = {
   grossPaySegments: number;
   adjustments: number;
   totalGross: number;
+  /** Own-car travel on approved shifts, paid back with the timesheet (included in totalGross). */
+  travelKm: number;
+  travelPay: number;
 };
 
 export type SupportCategory = {
@@ -574,6 +588,8 @@ export type Organisation = {
   handbackHours: number;
   /** A handed-back shift goes straight onto the job board (open to everyone). */
   handbackToBoard: boolean;
+  /** Staff must enter odometer readings for every trip. */
+  tripOdometerRequired: boolean;
 };
 
 export type EmailNotice = "requests" | "cancellations" | "shifts";

@@ -315,7 +315,7 @@ export default function ShiftScreen() {
           </Card>
         )}
 
-        {!cancelled && <TripsCard shiftId={shift.id} canEdit={!locked} />}
+        {!cancelled && <TripsCard shiftId={shift.id} canEdit={!locked} odometerRequired={!!org.tripOdometerRequired} />}
 
         {started && (
           <SignOffCard

@@ -173,11 +173,16 @@ export function InstructionsCard({ text, files }: { text: string | null; files: 
 
 /* ---------------------------------------------------------------------------------------------- */
 
-export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: boolean }) {
+type FleetVehicle = { id: string; rego: string; description: string | null; rego_expiry: string | null };
+
+export function TripsCard({ shiftId, canEdit, odometerRequired = false }: { shiftId: string; canEdit: boolean; odometerRequired?: boolean }) {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<(typeof TRIP_KINDS)[number]['value']>('to_shift');
-  const [mode, setMode] = useState<'km' | 'odo'>('km');
+  const [picked, setMode] = useState<'km' | 'odo'>('km');
+  const mode = odometerRequired ? 'odo' : picked;
+  const [fleet, setFleet] = useState<FleetVehicle[]>([]);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [km, setKm] = useState('');
   const [odoStart, setOdoStart] = useState('');
   const [odoEnd, setOdoEnd] = useState('');
@@ -195,6 +200,13 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
     void load().then((t) => { if (alive) setTrips(t); });
     return () => { alive = false; };
   }, [load]);
+  // company vehicles staff can choose (only active ones are visible to staff)
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void supabase.from('vehicles').select('id,rego,description,rego_expiry').order('rego').then(({ data }) => { if (alive) setFleet((data ?? []) as FleetVehicle[]); });
+    return () => { alive = false; };
+  }, [open]);
 
   async function save() {
     setBusy(true);
@@ -202,7 +214,7 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
       await rpc('log_trip', {
         p_shift: shiftId, p_kind: kind,
         p_km: mode === 'km' ? Number(km.replace(',', '.')) : null,
-        p_vehicle: vehicle, p_purpose: purpose || null,
+        p_vehicle: vehicleId ? null : vehicle, p_vehicle_id: vehicleId, p_purpose: purpose || null,
         p_odometer_start: mode === 'odo' ? Number(odoStart) : null,
         p_odometer_end: mode === 'odo' ? Number(odoEnd) : null,
         ...(kind !== 'in_shift' && Number(minutes) > 0 ? { p_minutes: Math.round(Number(minutes)) } : {}),
@@ -250,10 +262,14 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {TRIP_KINDS.map((k) => <Chip key={k.value} label={k.label} on={kind === k.value} onPress={() => setKind(k.value)} />)}
           </View>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            <Chip label="Distance" on={mode === 'km'} onPress={() => setMode('km')} />
-            <Chip label="Odometer" on={mode === 'odo'} onPress={() => setMode('odo')} />
-          </View>
+          {odometerRequired ? (
+            <Muted>Enter the odometer at the start and end of the trip.</Muted>
+          ) : (
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <Chip label="Distance" on={mode === 'km'} onPress={() => setMode('km')} />
+              <Chip label="Odometer" on={mode === 'odo'} onPress={() => setMode('odo')} />
+            </View>
+          )}
           {mode === 'km' ? (
             <Input value={km} onChangeText={setKm} keyboardType="decimal-pad" placeholder="Kilometres, e.g. 12.5" />
           ) : (
@@ -266,7 +282,17 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
             <Input value={minutes} onChangeText={(v) => setMinutes(v.replace(/[^0-9]/g, ''))} keyboardType="number-pad" maxLength={3}
               placeholder="Travel time in minutes (optional)" accessibilityLabel="Travel time in minutes" />
           )}
-          <Input value={vehicle} onChangeText={setVehicle} placeholder="Vehicle" maxLength={60} />
+          {fleet.length > 0 && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              <Chip label="My own car" on={!vehicleId} onPress={() => setVehicleId(null)} />
+              {fleet.map((v) => {
+                const expired = !!v.rego_expiry && v.rego_expiry < new Date().toISOString().slice(0, 10);
+                return <Chip key={v.id} label={`${v.rego}${v.description ? ` · ${v.description}` : ''}${expired ? ' (unregistered)' : ''}`} on={vehicleId === v.id} onPress={() => setVehicleId(v.id)} />;
+              })}
+            </View>
+          )}
+          {!vehicleId && <Input value={vehicle} onChangeText={setVehicle} placeholder="Vehicle" maxLength={60} />}
+          {vehicleId && <Muted>{"Company vehicle trips aren't paid back to you."}</Muted>}
           <Input value={purpose} onChangeText={setPurpose} placeholder="What for (optional), e.g. shopping with the client" maxLength={120} />
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <Button title="Save trip" onPress={() => void save()} loading={busy} disabled={!ready} style={{ flex: 1 }} />

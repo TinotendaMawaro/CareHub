@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  BarChart3, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
+  BarChart3, CalendarDays, CalendarRange, CarFront, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
   DollarSign, FileText, FolderOpen, HeartHandshake, Inbox, LayoutDashboard, LogOut, MessageSquare, Receipt,
   Search, Settings, ShieldAlert, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield,
 } from "lucide-react";
@@ -68,6 +68,7 @@ const SECTIONS: Section[] = [
     id: "finance", label: "Finance", icon: Wallet,
     items: [
       { href: "/dashboard/timesheets", label: "Timesheets", icon: Clock },
+      { href: "/dashboard/travel", label: "Travel", icon: CarFront },
       { href: "/dashboard/invoices", label: "Invoices", icon: Receipt },
       { href: "/dashboard/pricing", label: "Prices & pay", icon: DollarSign },
     ],

@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Contact, Copy, EyeOff, FilePen, Filter, Gift, Hourglass, Lock, Megaphone, Moon,
-  Plus, Printer, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
+  AlertTriangle, Ban, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Contact, Copy, EyeOff, FilePen, Filter, Gift, HeartHandshake, Home, Hourglass, Lock, Megaphone, Moon,
+  MoreHorizontal, Plus, Printer, Receipt, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CopyRosterDialog, PublishDialog, ShiftPreview } from "@/components/scheduling/roster-publish";
+import { HousePlannerDialog } from "@/components/scheduling/house-planner";
+import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
 import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import ShiftDetailSheet from "@/components/shifts/shift-detail-sheet";
 import { useCaregivers } from "@/hooks/use-caregivers";
@@ -30,7 +32,7 @@ import { formatTime, isoToZonedInput, money } from "@/lib/format";
 import {
   EMPTY_FILTERS, STATUS_GROUPS, attentionReasons, clientsOf, filterCount, hhmm, layoutLanes, matchesFilters, rangeDays, rangeTitle,
   shiftHours, snapMinutes, staffShort, stepAnchor, workersOf,
-  type PersonRef, type QuickFilter, type RangeKind, type ResourceMode, type RosterFilters,
+  type BillingFilter, type PersonRef, type QuickFilter, type RangeKind, type ResourceMode, type RosterFilters,
 } from "@/lib/roster";
 import { parseRpcError, shiftRpc } from "@/lib/shift-rpc";
 import { resolveShiftType } from "@/lib/shift-type";
@@ -79,15 +81,18 @@ const TONE: Record<string, string> = {
   cancelClient: "bg-amber-100/70 text-amber-900 ring-amber-300 dark:bg-amber-950/50 dark:text-amber-100",
   cancelUs: "bg-orange-50/70 text-orange-800 ring-orange-200 line-through decoration-orange-400/60 dark:bg-orange-950/30 dark:text-orange-200",
   approved: "bg-indigo-50 text-indigo-950 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-50 dark:ring-indigo-900",
+  billing: "bg-violet-50/80 text-violet-950 ring-violet-200 dark:bg-violet-950/40 dark:text-violet-50 dark:ring-violet-900",
 };
 function toneOf(s: Shift) {
   if (s.status === "Cancelled") return (s.cancelledBy ?? (s.cancelPay ? "client" : "provider")) === "client" ? TONE.cancelClient : TONE.cancelUs;
   if (s.approvedAt) return TONE.approved;
+  if (s.billing === "billing") return TONE.billing;
   return TONE[s.status] ?? TONE.Scheduled;
 }
 const LEGEND: [string, string][] = [
   ["Booked", TONE.Scheduled], ["Running late", TONE.Late], ["Happening now", TONE["In Progress"]], ["Finished", TONE.Completed],
   ["Approved", TONE.approved], ["No show", TONE["No Show"]], ["Cancelled, client billed", TONE.cancelClient], ["Cancelled, no charge", TONE.cancelUs],
+  ["Billing only (nobody works it)", TONE.billing],
 ];
 const DRAFT_BG = "repeating-linear-gradient(135deg, transparent 0 6px, rgba(100,116,139,0.10) 6px 12px)";
 const movable = (s: Shift) => !s.approvedAt && !s.clockInTime && !["Cancelled", "Completed", "In Progress", "No Show"].includes(s.status);
@@ -136,6 +141,8 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const [busyId, setBusyId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   // Keyboard: left/right to move, T for today, D W F M for the view.
   useEffect(() => {
@@ -212,6 +219,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const who = (s: Shift, row: Row | null) => {
     const ws = workersOf(s).map((w) => staffName.get(w) ?? "Staff");
     const cs = clientsOf(s).map(clientName);
+    if (s.billing === "billing") return row?.kind === "client" ? "Billing" : `${cs.join(", ")} · billing`;
     if (!row) return `${cs.join(", ")}${ws.length ? ` · ${ws.join(", ")}` : " · unassigned"}`;
     if (row.kind === "client") return ws.length ? ws.join(", ") : "Unassigned";
     if (row.kind === "site") return `${cs.join(", ")} · ${ws.length ? ws.join(", ") : "unassigned"}`;
@@ -278,7 +286,10 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
 
   /* insights ------------------------------------------------------------------------------------- */
   const live = visible.filter((s) => s.status !== "Cancelled");
-  const totalHours = live.reduce((a, s) => a + shiftHours(s), 0);
+  // staff hours: billing-only shifts are invoice lines, nobody works them
+  const totalHours = live.filter((s) => s.billing !== "billing").reduce((a, s) => a + shiftHours(s), 0);
+  const cancellable = visible.filter((s) => s.status !== "Cancelled" && !s.approvedAt && !s.clockInTime && !["Completed", "In Progress"].includes(s.status));
+  const houseSite = view.filters.sites.length === 1 && view.filters.sites[0] !== NO_SITE ? view.filters.sites[0] : null;
   const openShifts = visible.filter((s) => staffShort(s) > 0).length;
   const attention = visible.filter((s) => attentionReasons(s).length > 0).length;
   const billed = visible.reduce((a, s) => a + (meta.billed[s.id] ?? 0), 0);
@@ -319,6 +330,21 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           ) : org.draftRostering ? (
             <span className="flex h-10 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground"><CheckCircle2 className="h-4 w-4 text-emerald-600" />All published</span>
           ) : null}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="icon" aria-label="More roster actions"><MoreHorizontal className="h-4 w-4" /></Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 p-1.5">
+              <button type="button" onClick={() => setPlanning(true)} className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted">
+                <Home className="mt-0.5 h-4 w-4 text-primary" />
+                <span><span className="block text-sm font-medium">Plan a house</span><span className="block text-xs text-muted-foreground">Shared living or respite: billing and care cover in one go</span></span>
+              </button>
+              <button type="button" disabled={cancellable.length === 0} onClick={() => setCancelling(true)} className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted disabled:opacity-50">
+                <Ban className="mt-0.5 h-4 w-4 text-orange-600" />
+                <span><span className="block text-sm font-medium">Cancel {cancellable.length} shift{cancellable.length === 1 ? "" : "s"} in view</span><span className="block text-xs text-muted-foreground">{filtering ? "The filtered shifts" : "Everything"} in {rangeTitle(view.range, view.anchor)} that hasn&apos;t started</span></span>
+              </button>
+            </PopoverContent>
+          </Popover>
           <Button onClick={() => newShift(null, days.includes(today) ? today : days[0])} className="shadow-sm"><Plus className="mr-1 h-4 w-4" />New shift</Button>
         </div>
       </div>
@@ -377,6 +403,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
             {view.filters.statuses.map((id) => <Pill key={id} onRemove={() => setFilters({ statuses: view.filters.statuses.filter((x) => x !== id) })}>Status: {STATUS_GROUPS.find((g) => g.id === id)?.label}</Pill>)}
             {view.filters.types.map((id) => <Pill key={id} onRemove={() => setFilters({ types: view.filters.types.filter((x) => x !== id) })}>Type: {types.find((t) => t.id === id)?.name ?? "?"}</Pill>)}
             {view.filters.sites.map((id) => <Pill key={id} onRemove={() => setFilters({ sites: view.filters.sites.filter((x) => x !== id) })}>Site: {id === NO_SITE ? "No site" : siteName.get(id) ?? "?"}</Pill>)}
+            {view.filters.billing && view.filters.billing !== "all" && <Pill onRemove={() => setFilters({ billing: "all" })}>{view.filters.billing === "work" ? "Hiding billing shifts" : "Billing shifts only"}</Pill>}
             <button type="button" className="ml-1 font-medium text-primary hover:underline" onClick={() => set("filters", EMPTY_FILTERS)}>Clear all</button>
           </div>
         )}
@@ -385,7 +412,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
       {/* insights */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         <Insight label="Shifts" value={String(live.length)} hint={`${visible.length - live.length} cancelled`} />
-        <Insight label="Hours" value={totalHours.toFixed(1)} hint={`${staffOn} staff rostered`} />
+        <Insight label="Staff hours" value={totalHours.toFixed(1)} hint={`${staffOn} staff rostered`} />
         <Insight label="Unassigned shifts" value={String(openShifts)} tone={openShifts ? "warn" : "ok"} active={view.filters.quick === "open"}
           onClick={() => setFilters({ quick: view.filters.quick === "open" ? "all" : "open" })} hint={openShifts ? "Click to show them" : "Every shift is assigned"} />
         <Insight label="Needs attention" value={String(attention)} tone={attention ? "bad" : "ok"} active={view.filters.quick === "attention"}
@@ -437,6 +464,8 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           <span className="flex items-center gap-1"><Hourglass className="h-3 w-3" />Waiting for staff to confirm</span>
           <span className="flex items-center gap-1"><Moon className="h-3 w-3" />Sleepover</span>
           <span className="flex items-center gap-1"><Gift className="h-3 w-3" />Bonus</span>
+          <span className="flex items-center gap-1"><Receipt className="h-3 w-3" />Billing only</span>
+          <span className="flex items-center gap-1"><HeartHandshake className="h-3 w-3" />Care cover (not billed)</span>
           {org.showTypeTags && types.map((t) => <span key={t.id} className="flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full" style={{ background: t.colour }} />{t.name}</span>)}
         </div>
         <p className="mt-2">Keys: ← → move, T today, D W F M change the view. Day view: drag across a row to add a shift, drag a shift&apos;s edge to change its times.</p>
@@ -448,6 +477,19 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
       <CopyRosterDialog open={copying} onClose={() => setCopying(false)} from={days[0]} to={days[days.length - 1]} periodName={periodName}
         filterClients={pickedClients} filterStaff={pickedStaff} filterLabel={pickedLabel}
         onCopied={(target) => set("anchor", target)} />
+      <HousePlannerDialog open={planning} onClose={() => setPlanning(false)} from={days[0]} to={days[days.length - 1]} today={today} siteId={houseSite}
+        onPlanned={(d) => { if (!days.includes(d)) set("anchor", d); }} />
+      <CancelShiftDialog open={cancelling} count={cancellable.length} onOpenChange={setCancelling}
+        summary={`Every shift in ${rangeTitle(view.range, view.anchor)}${filtering ? " that matches your filters" : ""} that hasn't started. Started, finished or approved shifts are left as they are.`}
+        onConfirm={async (c) => {
+          try {
+            const n = await shiftRpc.cancel(cancellable.map((s) => s.id), c.reason, c.by, { ndisReason: c.ndisReason, notify: c.notify });
+            toast({ title: `${n} shift${n === 1 ? "" : "s"} cancelled`, description: c.by === "client" ? "The client is billed and staff are paid." : "No charge, no pay." });
+            setCancelling(false);
+          } catch (e) {
+            toast({ title: "Could not cancel", description: parseRpcError(e).message, variant: "destructive" });
+          }
+        }} />
       {create && (
         <CreateShiftsDialog key={JSON.stringify(create)} isOpen onClose={() => setCreate(null)}
           defaults={{ date: create.date, clientIds: create.clientIds, workerIds: create.workerIds, siteId: create.siteId, times: create.times }} />
@@ -598,6 +640,11 @@ function FilterPanel({ filters, onChange, onClear, caregivers, clients, teams, t
           <Segmented label="Quick filter" value={filters.quick} onChange={(v) => onChange({ quick: v as QuickFilter })}
             options={[{ id: "all", label: "Everything" }, { id: "open", label: "Unassigned" }, { id: "attention", label: "Needs attention" }]} />
         </div>
+        <div>
+          <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Billing shifts</p>
+          <Segmented label="Billing shifts" value={filters.billing ?? "all"} onChange={(v) => onChange({ billing: v as BillingFilter })}
+            options={[{ id: "all", label: "Show" }, { id: "work", label: "Hide" }, { id: "billing", label: "Only these" }]} />
+        </div>
         {n > 0 && <Button variant="ghost" size="sm" className="w-full" onClick={onClear}>Clear all filters</Button>}
       </PopoverContent>
     </Popover>
@@ -682,10 +729,12 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
             {s.isSleepover && <Moon className="h-3 w-3" aria-label="Sleepover" />}
             {!!s.bonusAmount && <Gift className="h-3 w-3 text-emerald-600" aria-label="Bonus" />}
             {draft && <FilePen className="h-3 w-3" aria-label="Draft" />}
+            {s.billing === "billing" && <Receipt className="h-3 w-3 text-violet-700" aria-label="Billing only" />}
+            {s.billing === "cover" && <HeartHandshake className="h-3 w-3" aria-label="Care cover, not billed" />}
           </span>
         </span>
         <span className="block truncate font-medium opacity-90">{label}</span>
-        {!ctx.compact && <span className="block truncate opacity-60">{reasons[0] ?? type.name}</span>}
+        {!ctx.compact && <span className="block truncate opacity-60">{reasons[0] ?? (s.billing === "billing" ? "Billing only" : s.billing === "cover" ? `Care cover · ${type.name}` : type.name)}</span>}
       </span>
       {children}
     </button>

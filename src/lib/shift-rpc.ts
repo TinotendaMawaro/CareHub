@@ -78,6 +78,8 @@ export type CreateShiftsInput = {
   date: string;
   blocks: ShiftBlock[];
   repeat?: RepeatRule;
+  /** standard (default), cover (worked, not billed) or billing (billed, nobody works it). */
+  billing?: "standard" | "cover" | "billing";
 };
 
 export type CreateShiftsResult = {
@@ -99,6 +101,37 @@ export type CopyRosterResult = {
   created: number; duplicates: number; recurring: number; hours: number; draft: boolean; staff_told: number; dry_run: boolean;
   shift_ids: string[];
   dropped: { date: string; staff: string; client: string; reason: "busy" | "leave" | "inactive" }[];
+};
+
+/** One block of a house day: who is needed then and what the residents are billed for it. */
+export type HouseBlock = {
+  start: string; end: string; label?: string; staff: number; sleepover?: boolean;
+  ratio?: string | null; item_number?: string | null; support_family?: string | null;
+};
+export type HousePlanInput = {
+  site_id: string; client_ids: string[]; from: string; to: string; blocks: HouseBlock[];
+  billing: boolean; cover: boolean; dry_run?: boolean; notes?: string; cover_type_id?: string | null;
+};
+export type HousePlanResult = {
+  days: number; billing: number; cover: number; duplicates: number; staff_hours: number; billed_hours: number;
+  shift_ids: string[]; dry_run: boolean;
+};
+export type HouseDay = {
+  date: string; billed_hours: number; residents: number; cover_needed: number; cover_filled: number; open_shifts: number;
+  /** minutes of billed time with nobody rostered at the house */
+  uncovered: number;
+};
+export type StaffSuggestion = {
+  caregiver_id: string; name: string; avatar_url: string | null; on_team: boolean; past_shifts: number;
+  hours_this_week: number; score: number; reasons: string[];
+};
+export type TravelTrip = {
+  id: string; date: string; kind: "to_shift" | "in_shift" | "return" | null; km: number; minutes: number | null;
+  worker: string; caregiver_id: string; client: string | null; shift_id: string | null; shift_start: string | null;
+  approved: boolean; vehicle: string; company: boolean; rego: string | null; reimburse: number;
+  odometer_start: number | null; odometer_end: number | null; purpose: string | null;
+  corrected_from: number | null; correction_reason: string | null; usual: number | null;
+  flags: ("unusual" | "long" | "unregistered" | "corrected")[];
 };
 
 export type FundingPosition = {
@@ -180,4 +213,18 @@ export const shiftRpc = {
       p_shift: shiftId, p_start: start, p_end: end, p_scope: scope, p_date: date,
     }),
   syncStatuses: () => call<number>("sync_shift_statuses"),
+  setBillingMode: (ids: string[], mode: "standard" | "cover" | "billing") =>
+    call<{ changed: number }>("set_billing_mode", { p_ids: ids, p_mode: mode }),
+  planHouse: (p: HousePlanInput) => call<HousePlanResult>("plan_house_roster", { p }),
+  houseCheck: (siteId: string, from: string, to: string) => call<HouseDay[]>("house_check", { p_site: siteId, p_from: from, p_to: to }),
+  /** Ranked staff for times that aren't saved yet (ISO instants). */
+  suggestFor: (p: { start: string; end: string; clients: string[]; sleepover?: boolean; exclude?: string[]; limit?: number }) =>
+    call<StaffSuggestion[]>("suggest_staff_for", {
+      p_start: p.start, p_end: p.end, p_clients: p.clients, p_sleepover: !!p.sleepover, p_ignore: null,
+      p_exclude: p.exclude ?? [], p_limit: p.limit ?? 6,
+    }),
+  setOvertime: (shiftId: string, caregiverId: string, on: boolean) =>
+    call<void>("set_worker_overtime", { p_shift: shiftId, p_caregiver: caregiverId, p_on: on }),
+  correctTrip: (id: string, km: number, reason: string) => call<void>("correct_trip", { p_id: id, p_km: km, p_reason: reason }),
+  travelReview: (from: string, to: string) => call<TravelTrip[]>("travel_review", { p_from: from, p_to: to }),
 };
