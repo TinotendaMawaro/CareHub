@@ -43,7 +43,7 @@ export function ClientTeamPanel({ clientId, clientName }: { clientId: string; cl
       const who = staff.find((s) => s.id === pick)?.name ?? "Staff member";
       toast({
         title: `${who} joined ${clientName}'s team`,
-        description: fill ? `Filled ${r.filled} open shift${r.filled === 1 ? "" : "s"}${r.skipped ? `, skipped ${r.skipped} that clashed` : ""}.` : undefined,
+        description: fill ? `Filled ${r.filled} unassigned shift${r.filled === 1 ? "" : "s"}${r.skipped ? `, skipped ${r.skipped} that clashed` : ""}.` : undefined,
       });
       setPick("");
       await load();
@@ -99,7 +99,7 @@ export function ClientTeamPanel({ clientId, clientName }: { clientId: string; cl
           {staff.filter((s) => !onTeam.has(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Checkbox checked={fill} onCheckedChange={(v) => setFill(!!v)} />Fill open shifts
+          <Checkbox checked={fill} onCheckedChange={(v) => setFill(!!v)} />Fill unassigned shifts
         </label>
         <Button size="sm" disabled={!pick || busy} onClick={() => void add()}><UserPlus className="mr-1 h-4 w-4" />Add</Button>
       </div>

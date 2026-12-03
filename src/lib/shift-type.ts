@@ -16,7 +16,7 @@ export function resolveShiftType(
     if (own) return own;
   }
   if (shift.isSleepover) {
-    const sleep = types.find((t) => t.name.toLowerCase() === "sleepover");
+    const sleep = types.find((t) => t.sleepover) ?? types.find((t) => t.name.toLowerCase() === "sleepover");
     if (sleep) return sleep;
   }
   return types.find((t) => t.isDefault) ?? types[0] ?? FALLBACK_TYPE;

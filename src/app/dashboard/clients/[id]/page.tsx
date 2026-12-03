@@ -26,6 +26,9 @@ import { useClients } from "@/hooks/use-clients";
 import { useParticipantPlans, usePlanBudgets, useBudgetSummary, useExpensesNew, useBudgetAdjustments } from "@/hooks/use-budgets";
 import { useShifts } from "@/hooks/use-shifts";
 import ShiftTable from "@/components/scheduling/ShiftTable";
+import { ClientServicesCard } from "@/components/clients/client-services-card";
+import { ClientAreaCard } from "@/components/clients/client-area-card";
+import { CategoryField } from "@/components/app/category-field";
 import { ArrowLeft, Plus, Download, CalendarDays } from "lucide-react";
 import Link from "next/link";
 import { downloadCsv } from "@/lib/csv";
@@ -150,11 +153,14 @@ export default function ClientProfilePage() {
                 <p className="text-sm text-muted-foreground">Status</p>
                 <Badge variant="outline">{client.status}</Badge>
               </div>
+              <CategoryField kind="client" id={clientId} />
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="plan" className="space-y-4">
+          <ClientServicesCard clientId={clientId} />
+          <ClientAreaCard clientId={clientId} />
           {selectedPlan ? (
             <>
               <Card>

@@ -1,9 +1,11 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, RefreshControl, SectionList, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
 import { Button, Card, Empty, Muted, Pill, Screen, TAB_BAR_SPACE, TypeTag, colors } from '@/components/ui';
+import { AdvertCard, loadAdverts, type Advert } from '@/components/advert-card';
 import { useSession } from '@/hooks/use-session';
 import { formatDay, formatTime, hoursLabel, localDate } from '@/lib/format';
+import { REQUEST_STATUS, loadMyRequests, loadRequestOptions, type MyRequest } from '@/lib/requests';
 import { parseError, rpc, supabase } from '@/lib/supabase';
 
 export type ShiftRow = {
@@ -49,6 +51,9 @@ export default function MyShifts() {
   const [open, setOpen] = useState<ShiftRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [requests, setRequests] = useState<MyRequest[]>([]);
+  const [canAsk, setCanAsk] = useState(false);
+  const [adverts, setAdverts] = useState<Advert[]>([]);
 
   const load = useCallback(async () => {
     const from = new Date(Date.now() - 36 * 3_600_000).toISOString();
@@ -62,6 +67,10 @@ export default function MyShifts() {
     const all = (data ?? []) as unknown as ShiftRow[];
     setRows(all.filter((s) => s.shift_workers.length > 0));
     setOpen(all.filter((s) => s.shift_workers.length === 0 && s.shift_publish_state === 'offered'));
+    const [reqs, opts, ads] = await Promise.all([loadMyRequests(), loadRequestOptions(), loadAdverts()]);
+    setAdverts(ads);
+    setRequests(reqs);
+    setCanAsk(!!opts?.create);
     setLoaded(true);
   }, []);
 
@@ -70,6 +79,8 @@ export default function MyShifts() {
     const ch = supabase.channel(`my-shifts-${Math.random()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'shifts' }, () => void load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'shift_workers' }, () => void load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shift_requests' }, () => void load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shift_offers' }, () => void load())
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
   }, [load]);
@@ -92,24 +103,33 @@ export default function MyShifts() {
   const recent = rows.filter((s) => !live.includes(s) && !pendingIds.has(s.id) && !todays.includes(s) && !upcoming.includes(s));
 
   const reply = rows.filter((s) => !live.includes(s) && s.me?.[0]?.confirmation === 'pending' && s.end_time > new Date().toISOString());
+  const changeAsked = new Set(requests.filter((r) => r.status === 'pending' && r.shift_id).map((r) => r.shift_id));
+  // requests for new shifts (changes show on the shift itself), and recent answers
+  const myRequests = requests.filter((r) => (r.kind === 'new' && r.status !== 'approved') || (r.kind === 'edit' && r.status !== 'pending'));
   const sections = [
     { title: 'Needs your reply', data: reply },
+    // adverts carry shift_id, not id; the key below handles both
+    { title: 'Shifts offered to you', data: adverts as unknown as ShiftRow[], adverts: true },
+    { title: 'Your requests', data: myRequests as unknown as ShiftRow[], requests: true },
     { title: 'In progress', data: live }, { title: 'Today', data: todays }, { title: 'Upcoming', data: upcoming },
-    { title: 'Open shifts you can take', data: open, open: true }, { title: 'Recent', data: recent },
+    { title: 'Unassigned shifts you can take', data: open, open: true }, { title: 'Recent', data: recent },
   ].filter((x) => x.data.length > 0);
 
   return (
     <Screen>
       <SectionList
         sections={sections}
-        keyExtractor={(s) => s.id}
+        keyExtractor={(s) => s.id ?? `ad-${(s as unknown as Advert).shift_id}`}
         contentContainerStyle={{ padding: 16, paddingBottom: TAB_BAR_SPACE, gap: 10 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
         ListEmptyComponent={loaded ? <Empty text="No shifts coming up. Pull down to refresh." /> : undefined}
         renderSectionHeader={({ section }) => (
           <Text style={{ fontSize: 13, fontWeight: '700', color: colors.muted, textTransform: 'uppercase', marginTop: 10, marginBottom: 6 }}>{section.title}</Text>
         )}
-        renderItem={({ item: s, section }) => {
+        renderItem={({ item, section }) => {
+          if ('adverts' in section) return <AdvertCard ad={item as unknown as Advert} tz={org.timezone} onDone={() => void load()} />;
+          if ('requests' in section) return <RequestCard r={item as unknown as MyRequest} tz={org.timezone} onEdit={(r) => router.push({ pathname: '/shift-request', params: { request: r.id } })} />;
+          const s = item;
           const mine = s.shift_workers.find((w) => w.caregiver_id === me?.caregiverId);
           return (
             <Card style={{ marginBottom: 10, borderLeftWidth: s.shift_types ? 4 : undefined, borderLeftColor: s.shift_types?.colour }}>
@@ -117,7 +137,7 @@ export default function MyShifts() {
                 <Text style={{ flex: 1, fontSize: 16, fontWeight: '700', color: colors.text }}>
                   {formatDay(s.start_time, org.timezone)} {formatTime(s.start_time, org.timezone)}-{formatTime(s.end_time, org.timezone)}
                 </Text>
-                {'open' in section ? <Pill text="Open" tone="brand" /> : statusPill(s, mine)}
+                {'open' in section ? <Pill text="Unassigned" tone="brand" /> : changeAsked.has(s.id) && !mine?.clock_in_time ? <Pill text="Change requested" tone="warn" /> : statusPill(s, mine)}
               </View>
               <Text style={{ color: colors.text }} numberOfLines={2}>{clientNames(s) || 'Client'}</Text>
               <Muted>
@@ -142,6 +162,40 @@ export default function MyShifts() {
           );
         }}
       />
+      {canAsk && (
+        <Pressable
+          onPress={() => router.push('/shift-request')}
+          accessibilityRole="button"
+          accessibilityLabel="Request a shift"
+          style={({ pressed }) => ({
+            position: 'absolute', right: 18, bottom: TAB_BAR_SPACE - 10, flexDirection: 'row', alignItems: 'center', gap: 8,
+            paddingHorizontal: 18, height: 52, borderRadius: 26, backgroundColor: org.brandColor,
+            shadowColor: '#0b1220', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+            transform: [{ scale: pressed ? 0.97 : 1 }],
+          })}
+        >
+          <Text style={{ color: '#fff', fontSize: 24, fontWeight: '700', marginTop: -2 }}>+</Text>
+          <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>Request a shift</Text>
+        </Pressable>
+      )}
     </Screen>
+  );
+}
+
+function RequestCard({ r, tz, onEdit }: { r: MyRequest; tz: string; onEdit: (r: MyRequest) => void }) {
+  const st = REQUEST_STATUS[r.status];
+  const who = r.clients ? `${r.clients.first_name} ${r.clients.last_name}` : 'Client';
+  return (
+    <Card style={{ marginBottom: 10, borderLeftWidth: 4, borderLeftColor: r.status === 'pending' ? colors.warn : r.status === 'declined' ? colors.danger : '#cbd5e1' }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: '700', color: colors.text }}>
+          {formatDay(r.start_time, tz)} {formatTime(r.start_time, tz)}-{formatTime(r.end_time, tz)}
+        </Text>
+        <Pill text={st.text} tone={st.tone} />
+      </View>
+      <Text style={{ color: colors.text }}>{r.kind === 'new' ? 'New shift with ' : 'Change to your shift with '}{who}</Text>
+      {r.decision_note && <Muted>Office: {r.decision_note}</Muted>}
+      {r.status === 'pending' && r.kind === 'new' && <Button title="View or withdraw" kind="outline" onPress={() => onEdit(r)} style={{ marginTop: 6 }} />}
+    </Card>
   );
 }

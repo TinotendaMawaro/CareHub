@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
 import { subscribeToTable } from "@/lib/supabase/realtime";
 import { formatTime, formatWhen, isoToZonedInput, money, zonedToIso } from "@/lib/format";
-import { TRIP_KINDS, parseRpcError, shiftRpc } from "@/lib/shift-rpc";
+import { TRIP_KINDS, parseRpcError, shiftRpc, type ShiftTravel } from "@/lib/shift-rpc";
 import { cn } from "@/lib/utils";
 
 const BUCKET = "shift-files";
@@ -247,13 +247,16 @@ export function ShiftTrips({ shiftId, tz, editable }: { shiftId: string; tz: str
         <span className="text-lg font-semibold tabular-nums">{total.toFixed(1)} km</span>
       </div>
       {rows.length === 0 && <p className="text-sm text-muted-foreground">No trips yet. Staff log travel to the shift, during it and home from the app.</p>}
+      {rows.some((r) => r.travel_minutes && r.trip_kind !== "in_shift") && <ProviderTravel shiftId={shiftId} editable={editable} version={rows.length} />}
       {groups.filter((g) => g.trips.length).map((g) => (
         <section key={g.label} className="space-y-1.5">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{g.label}</h3>
           {g.trips.map((r) => (
             <div key={r.id} className="flex items-start gap-2 rounded-md border p-2 text-sm">
               <div className="min-w-0 flex-1">
-                <p className="font-medium tabular-nums">{Number(r.distance).toFixed(1)} {r.unit ?? "km"}{r.purpose ? ` · ${r.purpose}` : ""}</p>
+                <p className="font-medium tabular-nums">
+                  {Number(r.distance).toFixed(1)} {r.unit ?? "km"}{r.travel_minutes ? ` · ${r.travel_minutes} min` : ""}{r.purpose ? ` · ${r.purpose}` : ""}
+                </p>
                 <p className="text-xs text-muted-foreground">
                   {r.caregivers?.name ?? "Staff"} · {formatWhen(r.created_at, tz)} · {r.odometer_start != null ? `Odometer ${Number(r.odometer_start)} to ${Number(r.odometer_end)}` : "Entered distance"}
                   {r.vehicle_type ? ` · ${r.vehicle_type}` : ""}
@@ -267,6 +270,54 @@ export function ShiftTrips({ shiftId, tz, editable }: { shiftId: string; tz: str
         </section>
       ))}
     </div>
+  );
+}
+
+/**
+ * Provider travel time: what staff logged, what can be billed under the client's MMM area, and a
+ * button to add it to the invoice as a charge.
+ */
+function ProviderTravel({ shiftId, editable, version }: { shiftId: string; editable: boolean; version: number }) {
+  const { busy, run } = useRun();
+  const [t, setT] = useState<ShiftTravel | null>(null);
+  const [withReturn, setWithReturn] = useState(false);
+  const load = useCallback(() => shiftRpc.travel(shiftId).then(setT).catch(() => setT(null)), [shiftId]);
+  useEffect(() => { void load(); }, [load, version]);
+  if (!t) return null;
+  const sum = (kind: string) => t.trips.filter((x) => x.kind === kind && x.minutes).reduce((a, x) => a + x.claimable, 0);
+  const to = sum("to_shift");
+  const back = sum("return");
+  const total = to + (withReturn ? back : 0);
+  const capText = t.cap == null ? "no set limit (MMM 6-7): agree travel with the participant" : `up to ${t.cap} min per worker per trip`;
+  return (
+    <section aria-label="Provider travel" className="space-y-2 rounded-xl border p-3 text-sm">
+      <h3 className="font-semibold">Provider travel</h3>
+      <p className="text-muted-foreground">
+        {t.mmm ? `Client area MMM ${t.mmm}` : "Client area not set (treated as MMM 1-3)"}: {capText}.
+      </p>
+      <ul className="space-y-0.5">
+        {t.trips.filter((x) => x.minutes).map((x) => (
+          <li key={x.id} className="flex justify-between gap-2 tabular-nums">
+            <span>{x.worker} · {x.kind === "to_shift" ? "to the shift" : "home again"}</span>
+            <span>{x.minutes} min{x.claimable < (x.minutes ?? 0) ? ` → ${x.claimable} min` : ""}</span>
+          </li>
+        ))}
+      </ul>
+      {back > 0 && (
+        <label className="flex items-start gap-2">
+          <Checkbox checked={withReturn} disabled={t.billed} onCheckedChange={(v) => setWithReturn(!!v)} />
+          <span>Include travel home ({back} min). Only capacity-building supports that allow provider travel can claim it.</span>
+        </label>
+      )}
+      {t.clients > 1 && <p className="text-xs text-muted-foreground">Shared equally between the {t.clients} clients on this shift.</p>}
+      {t.billed ? (
+        <p className="text-emerald-700">Travel is on the invoice charges (Money tab).</p>
+      ) : editable && total > 0 ? (
+        <Button size="sm" disabled={busy} onClick={() => void run("Travel added to the charges", async () => { await shiftRpc.billTravel(shiftId, withReturn); await load(); })}>
+          Bill {total} min of travel
+        </Button>
+      ) : null}
+    </section>
   );
 }
 

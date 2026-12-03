@@ -6,6 +6,9 @@ import { ImageIcon, ShieldCheck, Upload } from "lucide-react";
 import { TotpEnrollPanel } from "@/components/auth/mfa-gate";
 import { RolesPanel } from "@/components/settings/roles-panel";
 import { ShiftTypesCard } from "@/components/settings/shift-types-card";
+import { EmailNoticesCard } from "@/components/settings/email-notices-card";
+import { TeamsCard } from "@/components/settings/teams-card";
+import { CategoriesCard } from "@/components/settings/categories-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,7 +26,7 @@ import type { LegalDocument, Organisation } from "@/lib/types";
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
 const TIMEZONES = ["Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane", "Australia/Adelaide", "Australia/Perth", "Australia/Darwin", "Australia/Hobart", "Pacific/Auckland"];
 
-const TABS = ["organisation", "scheduling", "invoicing", "payroll", "roles", "security", "terms"] as const;
+const TABS = ["organisation", "scheduling", "people", "invoicing", "payroll", "roles", "security", "terms"] as const;
 
 export default function SettingsPage() {
   return (
@@ -99,6 +102,7 @@ function SettingsInner() {
         <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="organisation">Organisation</TabsTrigger>
           <TabsTrigger value="scheduling">Shifts and location</TabsTrigger>
+          <TabsTrigger value="people">Teams and categories</TabsTrigger>
           <TabsTrigger value="invoicing">Invoicing and Xero</TabsTrigger>
           <TabsTrigger value="payroll">Payroll</TabsTrigger>
           <TabsTrigger value="roles">Roles & permissions</TabsTrigger>
@@ -188,7 +192,85 @@ function SettingsInner() {
               </label>
             </CardContent>
           </Card>
+          <Card className="mt-4" id="staff-requests">
+            <CardHeader>
+              <CardTitle>Staff shift requests</CardTitle>
+              <CardDescription>
+                Let support workers ask for shifts from the app. Requests arrive in Scheduling, under Shift requests, with what changed highlighted.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox disabled={ro} checked={draft.staffShiftEdits} onCheckedChange={(v) => set("staffShiftEdits", !!v)} />
+                <span><b>Staff can ask to change their own shifts.</b><br /><span className="text-muted-foreground">Times, day, shift type and address, before the shift starts. Shifts with more than one client or staff member are changed by the office.</span></span>
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox disabled={ro} checked={draft.staffShiftCreate} onCheckedChange={(v) => set("staffShiftCreate", !!v)} />
+                <span><b>Staff can ask for new shifts.</b><br /><span className="text-muted-foreground">With clients on their support team, or that they have worked with in the last 90 days.</span></span>
+              </label>
+              <fieldset disabled={ro || (!draft.staffShiftEdits && !draft.staffShiftCreate)} className="space-y-4 disabled:opacity-60">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="request-mode">When staff send a request</Label>
+                    <select id="request-mode" value={draft.staffRequestMode} onChange={(e) => set("staffRequestMode", e.target.value as "review" | "auto")}
+                      className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <option value="review">The office approves it first (recommended)</option>
+                      <option value="auto">It goes straight on the schedule</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Label htmlFor="funding-check">Client funding check</Label>
+                    <select id="funding-check" value={draft.fundingCheck} onChange={(e) => set("fundingCheck", e.target.value as "off" | "warn" | "block")}
+                      className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <option value="off">Don't check</option>
+                      <option value="warn">Warn when a shift goes over</option>
+                      <option value="block">Stop shifts that go over</option>
+                    </select>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  The funding check compares the shift's price with what is left in the client's active NDIS plan for that support category, counting shifts already booked.
+                  Staff see hours left, never dollar amounts. "Stop" also applies when staff start a shift.
+                </p>
+                <div className="max-w-md">
+                  <Label htmlFor="past-days">Hours already worked</Label>
+                  <select id="past-days" value={draft.staffPastDays} onChange={(e) => set("staffPastDays", Number(e.target.value))}
+                    className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <option value={0}>Staff can't send them (office enters them)</option>
+                    {[1, 2, 3, 7, 14, 31].map((n) => <option key={n} value={n}>Up to {n} day{n === 1 ? "" : "s"} back</option>)}
+                  </select>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    For a shift that was not on the roster, or the real hours of one that was. These always wait for you, even when requests go straight on the schedule, and approving one records the hours as worked.
+                  </p>
+                </div>
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox checked={draft.staffChooseService} onCheckedChange={(v) => set("staffChooseService", !!v)} />
+                  <span><b>Staff can choose the service a shift is billed under.</b><br /><span className="text-muted-foreground">Otherwise it is picked for them: the service the client has set for that shift type, then the client's default. Set these on each client's Plan and funding tab.</span></span>
+                </label>
+              </fieldset>
+            </CardContent>
+          </Card>
+          <div className="mt-4">
+            <EmailNoticesCard value={draft.emailNotices} onChange={(v) => set("emailNotices", v)} readOnly={ro} />
+          </div>
           <div className="mt-4"><ShiftTypesCard canEdit={!ro} /></div>
+        </TabsContent>
+
+        <TabsContent value="people" className="space-y-4">
+          <TeamsCard canEdit={!ro} />
+          <Card>
+            <CardHeader>
+              <CardTitle>Advertised shifts</CardTitle>
+              <CardDescription>Send a shift that needs staff to chosen people or whole teams from the shift&apos;s Advertise button. They reply in the app and you hear back straight away.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox disabled={ro} checked={draft.advertAutoAssign} onCheckedChange={(v) => set("advertAutoAssign", !!v)} />
+                <span><b>The first person to say yes gets the shift.</b><br /><span className="text-muted-foreground">Otherwise everyone who says yes is listed on the shift and you choose who goes.</span></span>
+              </label>
+            </CardContent>
+          </Card>
+          <CategoriesCard clientTypes={draft.clientTypes} jobTitles={draft.jobTitles} readOnly={ro} onChange={(k, v) => set(k, v)} />
         </TabsContent>
 
         <TabsContent value="invoicing">

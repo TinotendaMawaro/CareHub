@@ -151,7 +151,7 @@ export function DashboardOverview() {
             Icon={AlertTriangle}
           />
           <StatCard
-            title="Unassigned Shifts"
+            title="Unassigned shifts"
             value={metrics.unassignedShifts.length.toString()}
             description="Need assignment"
             Icon={UserX}

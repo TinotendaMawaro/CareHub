@@ -23,6 +23,7 @@ import ShiftTable from "@/components/scheduling/ShiftTable";
 import { useAuth } from "@/hooks/use-auth";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import Link from "next/link";
+import { CategoryField } from "@/components/app/category-field";
 
 export default function CaregiverProfilePage() {
   const params = useParams();
@@ -182,6 +183,7 @@ export default function CaregiverProfilePage() {
                 <p className="text-sm text-muted-foreground">Experience</p>
                 <p className="font-medium">{caregiver.experience} years</p>
               </div>
+              <CategoryField kind="staff" id={caregiver.id} />
             </CardContent>
           </Card>
         </TabsContent>

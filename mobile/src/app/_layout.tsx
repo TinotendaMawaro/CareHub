@@ -38,6 +38,7 @@ function Gate() {
       <Stack.Protected guard={ready}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="shift/[id]" options={{ title: 'Shift' }} />
+        <Stack.Screen name="shift-request" options={{ title: 'Ask for a shift' }} />
         <Stack.Screen name="incident/new" options={{ title: 'Report an incident', presentation: 'modal' }} />
         <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
         <Stack.Screen name="onboarding" options={{ title: 'Onboarding' }} />

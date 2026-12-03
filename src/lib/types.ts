@@ -103,7 +103,16 @@ export type Shift = {
   cancelNdisReason?: 'health' | 'family' | 'transport' | 'other';
 };
 
-export type ShiftType = { id: string; name: string; colour: string; isDefault: boolean; sort: number };
+export type ShiftType = {
+  id: string; name: string; colour: string; isDefault: boolean; sort: number;
+  /** For payroll or accounting exports. */
+  externalId?: string | null;
+  /** Shifts of this type are sleepovers (priced as one). */
+  sleepover?: boolean;
+  /** Built in: can be renamed and recoloured, never archived. */
+  isSystem?: boolean;
+  active?: boolean;
+};
 
 export type IncidentReport = {
   id: string;
@@ -535,7 +544,28 @@ export type Organisation = {
   requireMfa: boolean;
   minuteInterval: 1 | 5 | 15;
   showTypeTags: boolean;
+  /** Staff can ask to change their own shifts from the app. */
+  staffShiftEdits: boolean;
+  /** Staff can ask for new shifts from the app. */
+  staffShiftCreate: boolean;
+  /** review: requests wait in the inbox; auto: they go straight on the schedule. */
+  staffRequestMode: "review" | "auto";
+  /** Staff can pick which service (support family) a requested shift is billed under. */
+  staffChooseService: boolean;
+  /** Check the client's remaining plan budget when staff request or start shifts. */
+  fundingCheck: "off" | "warn" | "block";
+  /** How many days back staff can send hours they already worked (0 = not allowed). */
+  staffPastDays: number;
+  /** Which notices are emailed as well as shown in the app. */
+  emailNotices: EmailNotice[];
+  /** Categories the office picks from on each client and staff member. */
+  clientTypes: string[];
+  jobTitles: string[];
+  /** The first person to say yes to an advertised shift is put on it straight away. */
+  advertAutoAssign: boolean;
 };
+
+export type EmailNotice = "requests" | "cancellations" | "shifts";
 
 export type Invoice = {
   id: string;

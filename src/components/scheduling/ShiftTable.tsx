@@ -179,6 +179,18 @@ const DEFAULT_COLUMNS: ColumnDef[] = [
 ];
 const COLUMNS_KEY = "carehub-shift-columns";
 
+type TrackFilter = "" | `${"clock" | "note" | "km" | "exp"}_${"yes" | "no"}`;
+const TRACK_FILTERS: { value: Exclude<TrackFilter, "">; label: string }[] = [
+  { value: "clock_yes", label: "Clocked in" },
+  { value: "clock_no", label: "No clock-in" },
+  { value: "note_yes", label: "Has a note" },
+  { value: "note_no", label: "No note" },
+  { value: "km_yes", label: "Has mileage" },
+  { value: "km_no", label: "No mileage" },
+  { value: "exp_yes", label: "Has an expense" },
+  { value: "exp_no", label: "No expense" },
+];
+
 /** Saved column choices, merged with the defaults so newly added columns still appear. */
 function loadColumns(): ColumnDef[] {
   try {
@@ -305,6 +317,7 @@ export default function ShiftTable({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [columns, setColumns] = useState<ColumnDef[]>(DEFAULT_COLUMNS);
   const [typeFilter, setTypeFilter] = useState("");
+  const [track, setTrack] = useState<TrackFilter>("");
   const { types } = useShiftTypes();
   React.useEffect(() => { setColumns(loadColumns()); }, []);
   const columnsLoaded = React.useRef(false);
@@ -425,7 +438,7 @@ export default function ShiftTable({
 
   const visibleColumns = useMemo(() => columns.filter((c) => c.visible), [columns]);
 
-  const filtered = useMemo(() => {
+  const baseFiltered = useMemo(() => {
     let result = shifts;
     if (globalQuery.trim()) {
       const q = globalQuery.toLowerCase();
@@ -468,6 +481,20 @@ export default function ShiftTable({
     return [...result].sort((a, b) => dir * (new Date(a.startTime).getTime() - new Date(b.startTime).getTime()));
   }, [shifts, globalQuery, dateFrom, dateTo, when, clientQ, workerQ, sortAsc, typeFilter, types]);
 
+  // Tracker filters: notes, mileage and expenses need counts for every matching shift, not just this page.
+  const [trackKind, trackWant] = track ? (track.split("_") as [string, "yes" | "no"]) : ["", "yes"];
+  const needsExtras = !!trackKind && trackKind !== "clock";
+  const trackIds = useMemo(() => (needsExtras ? baseFiltered.slice(0, 3000).map((s) => s.id) : []), [needsExtras, baseFiltered]);
+  const trackExtras = useShiftExtras(trackIds);
+  const filtered = useMemo(() => {
+    if (!trackKind) return baseFiltered;
+    return baseFiltered.filter((s) => {
+      const x = trackExtras(s.id);
+      const has = trackKind === "clock" ? !!s.clockInTime : trackKind === "note" ? x.notes > 0 : trackKind === "km" ? x.km > 0 : x.expenses > 0;
+      return has === (trackWant === "yes");
+    });
+  }, [trackKind, trackWant, baseFiltered, trackExtras]);
+
   const totalFiltered = filtered.length;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
   const safePage = Math.min(page, totalPages - 1);
@@ -485,7 +512,7 @@ export default function ShiftTable({
   React.useEffect(() => {
     setPage(0);
     setSelectedIds(new Set());
-  }, [globalQuery, dateFrom, dateTo, pageSize, when, clientQ, workerQ, sortAsc, typeFilter]);
+  }, [globalQuery, dateFrom, dateTo, pageSize, when, clientQ, workerQ, sortAsc, typeFilter, track]);
   const extrasFor = useShiftExtras(React.useMemo(() => pageData.map((s) => s.id), [pageData]));
 
   const toggleSelect = useCallback((id: string) => {
@@ -1144,6 +1171,15 @@ export default function ShiftTable({
                     )}
                     {col.key === "supportWorker" && (
                       <Input placeholder="Filter staff" className="h-8 text-xs" value={workerQ} onChange={(e) => setWorkerQ(e.target.value)} aria-label="Filter by staff" />
+                    )}
+                    {col.key === "trackers" && (
+                      <Select value={track || "all"} onValueChange={(val) => setTrack(val === "all" ? "" : (val as TrackFilter))}>
+                        <SelectTrigger className="h-8 text-xs" aria-label="Filter by trackers"><SelectValue placeholder="Filter" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">Any</SelectItem>
+                          {TRACK_FILTERS.map((t) => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
                     )}
                     {col.key === "shiftType" && (
                       <Select value={typeFilter || "all"} onValueChange={(val) => setTypeFilter(val === "all" ? "" : val)}>

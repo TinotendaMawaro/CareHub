@@ -7,7 +7,7 @@ import { formatTime } from '@/lib/format';
 import { parseError, rpc, supabase } from '@/lib/supabase';
 
 export type Attachment = { id: string; name: string; path: string; mime: string; size_bytes: number };
-type Trip = { id: string; trip_kind: 'to_shift' | 'in_shift' | 'return' | null; distance: number; purpose: string | null; vehicle_type: string | null; odometer_start: number | null; odometer_end: number | null };
+type Trip = { id: string; trip_kind: 'to_shift' | 'in_shift' | 'return' | null; distance: number; purpose: string | null; vehicle_type: string | null; odometer_start: number | null; odometer_end: number | null; travel_minutes?: number | null };
 type SignatureRow = { signer: 'client' | 'worker'; signer_name: string; signed_at: string };
 
 const TRIP_KINDS = [
@@ -116,10 +116,11 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
   const [odoEnd, setOdoEnd] = useState('');
   const [vehicle, setVehicle] = useState('Own car');
   const [purpose, setPurpose] = useState('');
+  const [minutes, setMinutes] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const { data } = await supabase.from('mileage').select('id,trip_kind,distance,purpose,vehicle_type,odometer_start,odometer_end').eq('shift_id', shiftId).order('created_at');
+    const { data } = await supabase.from('mileage').select('id,trip_kind,distance,purpose,vehicle_type,odometer_start,odometer_end,travel_minutes').eq('shift_id', shiftId).order('created_at');
     return (data ?? []) as Trip[];
   }, [shiftId]);
   useEffect(() => {
@@ -137,8 +138,9 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
         p_vehicle: vehicle, p_purpose: purpose || null,
         p_odometer_start: mode === 'odo' ? Number(odoStart) : null,
         p_odometer_end: mode === 'odo' ? Number(odoEnd) : null,
+        ...(kind !== 'in_shift' && Number(minutes) > 0 ? { p_minutes: Math.round(Number(minutes)) } : {}),
       });
-      setKm(''); setOdoStart(''); setOdoEnd(''); setPurpose(''); setOpen(false);
+      setKm(''); setOdoStart(''); setOdoEnd(''); setPurpose(''); setMinutes(''); setOpen(false);
       setTrips(await load());
     } catch (e) {
       Alert.alert('Could not save the trip', parseError(e).message);
@@ -172,7 +174,7 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
           <Text style={{ color: colors.text, flex: 1 }}>
             {TRIP_KINDS.find((k) => k.value === t.trip_kind)?.label ?? 'Trip'}{t.purpose ? ` · ${t.purpose}` : ''}
           </Text>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>{Number(t.distance).toFixed(1)} km</Text>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>{Number(t.distance).toFixed(1)} km{t.travel_minutes ? ` · ${t.travel_minutes} min` : ''}</Text>
         </Pressable>
       ))}
       {trips.length > 0 && canEdit && !open && <Muted>Press and hold a trip to remove it.</Muted>}
@@ -192,6 +194,10 @@ export function TripsCard({ shiftId, canEdit }: { shiftId: string; canEdit: bool
               <Input value={odoStart} onChangeText={setOdoStart} keyboardType="number-pad" placeholder="Start reading" style={{ flex: 1 }} />
               <Input value={odoEnd} onChangeText={setOdoEnd} keyboardType="number-pad" placeholder="End reading" style={{ flex: 1 }} />
             </View>
+          )}
+          {kind !== 'in_shift' && (
+            <Input value={minutes} onChangeText={(v) => setMinutes(v.replace(/[^0-9]/g, ''))} keyboardType="number-pad" maxLength={3}
+              placeholder="Travel time in minutes (optional)" accessibilityLabel="Travel time in minutes" />
           )}
           <Input value={vehicle} onChangeText={setVehicle} placeholder="Vehicle" maxLength={60} />
           <Input value={purpose} onChangeText={setPurpose} placeholder="What for (optional), e.g. shopping with the client" maxLength={120} />
@@ -306,5 +312,40 @@ function SignForm({ who, shiftId, defaultName, onClose, onSaved }: {
         <Button title="Cancel" kind="outline" onPress={onClose} />
       </ScrollView>
     </Screen>
+  );
+}
+
+type Part = { id: string; client_id: string; start_time: string; end_time: string; support_family: string | null; label: string | null };
+const familyName = (f: string | null) => (f ? f.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : 'Other support');
+
+/**
+ * A shift the office has split into parts (for example personal care, then community access).
+ * Read only for staff: it tells them what each part of the visit is for.
+ */
+export function PartsCard({ shiftId, clients, tz }: { shiftId: string; clients: { id: string; first_name: string; last_name: string }[]; tz: string }) {
+  const [parts, setParts] = useState<Part[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void supabase.from('shift_splits').select('id,client_id,start_time,end_time,support_family,label').eq('shift_id', shiftId).order('start_time')
+      .then(({ data }) => { if (alive) setParts((data ?? []) as Part[]); });
+    return () => { alive = false; };
+  }, [shiftId]);
+  if (!parts.length) return null;
+  const many = new Set(parts.map((p) => p.client_id)).size > 1;
+  const nameOf = (id: string) => { const c = clients.find((x) => x.id === id); return c ? `${c.first_name} ${c.last_name}` : 'Client'; };
+  return (
+    <Card>
+      <Label>Parts of this shift</Label>
+      <Muted>The visit has different kinds of support at different times.</Muted>
+      {parts.map((p) => (
+        <View key={p.id} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#e6ebf2' }}>
+          <Text style={{ color: colors.text, fontWeight: '700', fontVariant: ['tabular-nums'], minWidth: 96 }}>{formatTime(p.start_time, tz)}-{formatTime(p.end_time, tz)}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.text }}>{p.label || familyName(p.support_family)}</Text>
+            {(many || (p.label && p.support_family)) && <Muted>{[many ? nameOf(p.client_id) : '', p.label && p.support_family ? familyName(p.support_family) : ''].filter(Boolean).join(' · ')}</Muted>}
+          </View>
+        </View>
+      ))}
+    </Card>
   );
 }

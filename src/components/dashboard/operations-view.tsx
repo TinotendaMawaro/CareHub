@@ -264,14 +264,14 @@ export function OperationsView() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard loading={!loaded} title="Vacant hours, next 14 days" description="Hours on shifts that still need staff" rows={m.vacant} columns={[{ key: "day", label: "Day" }, { key: "vacant", label: "Vacant hours" }, { key: "available", label: "Staff available %" }]}>
+        <ChartCard loading={!loaded} title="Unassigned hours, next 14 days" description="Hours on shifts that are still unassigned" rows={m.vacant} columns={[{ key: "day", label: "Day" }, { key: "vacant", label: "Unassigned hours" }, { key: "available", label: "Staff available %" }]}>
           <ResponsiveContainer>
             <BarChart data={m.vacant} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
               {grid}
               <XAxis dataKey="day" {...axis} interval={1} />
               <YAxis {...axis} unit="h" />
-              <Tooltip {...tooltipStyle} formatter={(v: number) => [`${v} h`, "Vacant"]} />
-              <Bar dataKey="vacant" name="Vacant hours" fill="var(--viz-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+              <Tooltip {...tooltipStyle} formatter={(v: number) => [`${v} h`, "Unassigned"]} />
+              <Bar dataKey="vacant" name="Unassigned hours" fill="var(--viz-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>

@@ -24,6 +24,16 @@ const DEFAULT_ORG: Organisation = {
   requireMfa: false,
   minuteInterval: 15,
   showTypeTags: true,
+  staffShiftEdits: false,
+  staffShiftCreate: false,
+  staffRequestMode: "review",
+  staffChooseService: false,
+  fundingCheck: "off",
+  staffPastDays: 0,
+  emailNotices: [],
+  clientTypes: [],
+  jobTitles: [],
+  advertAutoAssign: false,
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -56,6 +66,17 @@ export function mapOrganisation(r: any): Organisation {
     requireMfa: !!r.require_mfa,
     minuteInterval: ([1, 5, 15].includes(Number(r.minute_interval)) ? Number(r.minute_interval) : 15) as 1 | 5 | 15,
     showTypeTags: r.show_type_tags ?? true,
+    staffShiftEdits: !!r.staff_shift_edits,
+    staffShiftCreate: !!r.staff_shift_create,
+    staffRequestMode: r.staff_request_mode === "auto" ? "auto" : "review",
+    staffChooseService: !!r.staff_choose_service,
+    fundingCheck: (["warn", "block"].includes(r.funding_check) ? r.funding_check : "off") as Organisation["fundingCheck"],
+    staffPastDays: Math.max(0, Math.min(31, Number(r.staff_past_days) || 0)),
+    emailNotices: (Array.isArray(r.email_notices) ? r.email_notices : []).filter((x: string) =>
+      ["requests", "cancellations", "shifts"].includes(x)) as Organisation["emailNotices"],
+    clientTypes: Array.isArray(r.client_types) ? r.client_types : [],
+    jobTitles: Array.isArray(r.job_titles) ? r.job_titles : [],
+    advertAutoAssign: !!r.advert_auto_assign,
   };
 }
 
@@ -70,6 +91,10 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     enforceGeofenceOnEnd: "enforce_geofence_on_end", clockInEarlyMinutes: "clock_in_early_minutes",
     requireNoteOnEnd: "require_note_on_end", requireMfa: "require_mfa",
     minuteInterval: "minute_interval", showTypeTags: "show_type_tags",
+    staffShiftEdits: "staff_shift_edits", staffShiftCreate: "staff_shift_create", staffRequestMode: "staff_request_mode",
+    staffChooseService: "staff_choose_service", fundingCheck: "funding_check",
+    staffPastDays: "staff_past_days", emailNotices: "email_notices",
+    clientTypes: "client_types", jobTitles: "job_titles", advertAutoAssign: "advert_auto_assign",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;

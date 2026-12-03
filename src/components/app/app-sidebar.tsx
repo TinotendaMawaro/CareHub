@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BarChart3, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
-  DollarSign, FileText, FolderOpen, HeartHandshake, LayoutDashboard, LogOut, MessageSquare, Receipt,
+  DollarSign, FileText, FolderOpen, HeartHandshake, Inbox, LayoutDashboard, LogOut, MessageSquare, Receipt,
   Search, Settings, ShieldAlert, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield,
 } from "lucide-react";
 
@@ -26,7 +26,7 @@ import { useNavCounts } from "@/hooks/use-nav-counts";
 import { initials } from "@/lib/avatar";
 import { ROLE_LABEL } from "@/lib/roles";
 
-type CountKey = "approvals" | "incidents" | "chat" | "onboarding" | "documents";
+type CountKey = "approvals" | "incidents" | "chat" | "onboarding" | "documents" | "requests";
 type Leaf = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: CountKey; adminOnly?: boolean };
 type Section = { id: string; label: string; icon: React.ComponentType<{ className?: string }>; items: Leaf[] };
 
@@ -39,6 +39,7 @@ const SECTIONS: Section[] = [
       { href: "/dashboard/scheduling", label: "Shifts", icon: CalendarRange },
       { href: "/dashboard/schedule", label: "Calendar", icon: CalendarDays },
       { href: "/dashboard/roster", label: "Roster", icon: Briefcase },
+      { href: "/dashboard/shift-requests", label: "Shift requests", icon: Inbox, badge: "requests" },
       { href: "/dashboard/approvals", label: "Approvals", icon: CheckCheck, badge: "approvals" },
     ],
   },

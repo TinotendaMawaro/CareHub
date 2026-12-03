@@ -86,6 +86,20 @@ export type CreateShiftsResult = {
   skipped: { date: string; block: number; worker: string; reason: string }[];
 };
 
+export type ShiftTravel = {
+  mmm: number | null;
+  /** Most minutes claimable per worker per trip; null when there is no set limit (MMM 6-7). */
+  cap: number | null;
+  clients: number;
+  billed: boolean;
+  trips: { id: string; kind: "to_shift" | "return"; km: number; minutes: number | null; claimable: number; worker: string }[];
+};
+
+export type FundingPosition = {
+  client_id: string; checked: boolean; reason?: string; over?: boolean; hours: number; hours_left?: number | null;
+  estimate?: number; remaining?: number; category?: string;
+};
+
 export const shiftRpc = {
   create: (input: CreateShiftsInput) => call<CreateShiftsResult>("create_shifts", { p: input }),
   split: (shiftId: string, at: string, opts: { itemNumber?: string | null; family?: string | null; sleepover?: boolean | null } = {}) =>
@@ -119,8 +133,25 @@ export const shiftRpc = {
   removeCharge: (id: string) => call<void>("remove_shift_charge", { p_id: id }),
   deleteTrip: (id: string) => call<void>("delete_trip", { p_id: id }),
   editNote: (id: string, note: string) => call<void>("edit_shift_note", { p_id: id, p_note: note }),
+  /** Approve or decline a staff member's shift request. Returns the shift id when approved. */
+  decideRequest: (id: string, approve: boolean, note?: string | null) =>
+    call<string | null>("decide_shift_request", { p_id: id, p_approve: approve, p_note: note ?? null }),
+  /** Bill one client's time on a shift in parts (an empty list removes the split). Returns the number of parts. */
+  setSplits: (shiftId: string, clientId: string, parts: Record<string, unknown>[]) =>
+    call<number>("set_client_splits", { p_shift: shiftId, p_client: clientId, p_splits: parts }),
+  /** Travel minutes logged on the shift and how much can be billed under the client's MMM area (office only). */
+  travel: (shiftId: string) => call<ShiftTravel>("shift_travel", { p_shift: shiftId }),
+  /** Bill the claimable travel time as a charge per client. Returns the hours billed per client. */
+  billTravel: (shiftId: string, includeReturn: boolean) =>
+    call<number>("bill_shift_travel", { p_shift: shiftId, p_include_return: includeReturn }),
+  /** The shift's cost against each client's remaining plan budget (office only). */
+  funding: (shiftId: string) => call<FundingPosition[]>("shift_funding", { p_shift: shiftId }),
   remove: (shiftId: string, scope: Scope = "this") => call<number>("delete_shifts", { p_shift: shiftId, p_scope: scope }),
   publish: (shiftId: string) => call<void>("publish_shift", { p_shift: shiftId }),
+  /** Send a shift to chosen staff and every member of chosen teams. People already working then are skipped. */
+  advertise: (shiftId: string, staffIds: string[], teamIds: string[], message: string) =>
+    call<{ sent: number; busy: number }>("advertise_shift", { p_shift: shiftId, p_staff: staffIds, p_teams: teamIds, p_message: message }),
+  withdrawAdvert: (shiftId: string) => call<number>("withdraw_advert", { p_shift: shiftId }),
   approve: (shiftId: string, useScheduled = false) => call<void>("approve_shift", { p_shift: shiftId, p_use_scheduled: useScheduled }),
   approveMany: (ids: string[], useScheduled = false) =>
     call<{ approved: number; failed: { shift_id: string; error: string }[] }>("approve_shifts", { p_ids: ids, p_use_scheduled: useScheduled }),

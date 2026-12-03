@@ -42,6 +42,9 @@ type Props = {
     clientIds?: string[];
     workerIds?: string[];
     date?: string;
+    /** Start and end ("HH:MM"), e.g. from dragging across the day timeline. */
+    times?: { start: string; end: string };
+    siteId?: string | null;
     /** Set when copying an existing shift: everything below is prefilled and the title says "Copy shift". */
     copy?: {
       siteId?: string | null;
@@ -69,11 +72,15 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
   const [workerIds, setWorkerIds] = useState<string[]>(defaults?.workerIds ?? []);
   const [clientFilter, setClientFilter] = useState("");
   const [workerFilter, setWorkerFilter] = useState("");
-  const [siteId, setSiteId] = useState(copy?.siteId ?? "");
+  const [siteId, setSiteId] = useState(copy?.siteId ?? defaults?.siteId ?? "");
   const [ratio, setRatio] = useState(copy?.ratio ?? "1:1");
   const [family, setFamily] = useState(copy?.family ?? "");
   const [date, setDate] = useState(defaults?.date ?? today);
-  const [blocks, setBlocks] = useState<ShiftBlock[]>([copy ? { ...copy.block } : { ...PRESETS[0].block }]);
+  const [blocks, setBlocks] = useState<ShiftBlock[]>([
+    copy ? { ...copy.block }
+      : defaults?.times ? { ...PRESETS[0].block, start_time: defaults.times.start, end_time: defaults.times.end }
+      : { ...PRESETS[0].block },
+  ]);
   const [freq, setFreq] = useState<"none" | "daily" | "weekly">("none");
   const [interval, setIntervalN] = useState(1);
   const [weekdays, setWeekdays] = useState<number[]>([]);
@@ -110,6 +117,17 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
   const visibleItems = (b: ShiftBlock) => {
     const fam = b.support_family || family;
     return items.filter((i) => !fam || i.familyKey === fam);
+  };
+
+  // Picking a sleepover type makes every block a sleepover; moving off one undoes it.
+  const changeSetup = (v: SetupValue) => {
+    if (v.typeId !== setup.typeId) {
+      const next = types.find((t) => t.id === v.typeId);
+      const prev = types.find((t) => t.id === setup.typeId);
+      if (next?.sleepover) setBlocks((bs) => bs.map((b) => ({ ...b, is_sleepover: true })));
+      else if (prev?.sleepover) setBlocks((bs) => bs.map((b) => ({ ...b, is_sleepover: false })));
+    }
+    setSetup(v);
   };
 
   const updateBlock = (i: number, patch: Partial<ShiftBlock>) =>
@@ -249,9 +267,7 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
-                {b.end_time && b.start_time && b.end_time <= b.start_time && (
-                  <p className="text-xs text-muted-foreground md:col-span-12">Ends the next day.</p>
-                )}
+                {b.end_time && b.start_time && <BlockLength b={b} />}
               </div>
             ))}
           </section>
@@ -307,7 +323,7 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
 
           <section className="space-y-3 rounded-md border p-3">
             <Label>Shift setup</Label>
-            <ShiftSetupFields value={setup} onChange={setSetup} types={types} clientCount={clientIds.length} />
+            <ShiftSetupFields value={setup} onChange={changeSetup} types={types} clientCount={clientIds.length} />
           </section>
 
           <label className="flex items-center gap-2 text-sm">
@@ -327,5 +343,21 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** How long a block runs, and that it finishes the next day when the end is at or before the start. */
+function BlockLength({ b }: { b: ShiftBlock }) {
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  let mins = toMin(b.end_time) - toMin(b.start_time);
+  const overnight = mins <= 0;
+  if (overnight) mins += 1440;
+  const h = Math.round((mins / 60) * 100) / 100;
+  return (
+    <p className={"text-xs md:col-span-12 " + (overnight ? "text-violet-700 dark:text-violet-300" : "text-muted-foreground")}>
+      {overnight ? `Overnight: finishes the next day at ${b.end_time}. ${h} h in total.` : `${h} h.`}
+      {!overnight && b.is_sleepover && " Sleepovers usually run overnight, for example 22:00 to 06:00."}
+      {h > 16 && " That is a long shift: check the start and end times."}
+    </p>
   );
 }

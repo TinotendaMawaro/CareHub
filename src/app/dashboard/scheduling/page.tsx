@@ -3,13 +3,14 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CalendarDays, PlusCircle } from "lucide-react";
+import { CalendarDays, Inbox, PlusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import ShiftTable from "@/components/scheduling/ShiftTable";
 import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import ShiftDetailSheet from "@/components/shifts/shift-detail-sheet";
 import { useShifts } from "@/hooks/use-shifts";
+import { useNavCounts } from "@/hooks/use-nav-counts";
 import { useToast } from "@/hooks/use-toast";
 import { parseRpcError, shiftRpc } from "@/lib/shift-rpc";
 import type { Shift } from "@/lib/types";
@@ -27,6 +28,7 @@ function SchedulingInner() {
   const router = useRouter();
   const { toast } = useToast();
   const { shifts, loading, caregivers } = useShifts();
+  const { requests } = useNavCounts();
   const [creating, setCreating] = useState(params.get("new") === "1");
   // ?shift=<id> opens that shift (links from notifications and other pages)
   const [openId, setOpenId] = useState<string | null>(() => params.get("shift"));
@@ -71,6 +73,12 @@ function SchedulingInner() {
           <p className="text-muted-foreground">Create, staff, split and approve shifts for clients and staff.</p>
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <Button variant="outline" asChild>
+            <Link href="/dashboard/shift-requests" aria-label={requests ? `Shift requests, ${requests} waiting` : "Shift requests"}>
+              <Inbox className="mr-2 h-4 w-4" />Requests
+              {requests > 0 && <span className="ml-2 rounded-full bg-red-600 px-1.5 text-xs font-semibold text-white">{requests}</span>}
+            </Link>
+          </Button>
           <Button variant="outline" asChild>
             <Link href="/dashboard/schedule"><CalendarDays className="mr-2 h-4 w-4" />Calendar</Link>
           </Button>

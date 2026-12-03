@@ -1,13 +1,14 @@
 import * as Location from 'expo-location';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, H1, Input, Label, Muted, Pill, Screen, TypeTag, colors } from '@/components/ui';
 import { DocRow } from '@/components/documents';
-import { ConfirmCard, InstructionsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
+import { ConfirmCard, InstructionsCard, PartsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
 import { useSession } from '@/hooks/use-session';
 import { DOC_SELECT, type Doc } from '@/lib/documents';
 import { formatDay, formatTime, hoursLabel, localDate } from '@/lib/format';
+import { loadRequestOptions } from '@/lib/requests';
 import { parseError, rpc, supabase } from '@/lib/supabase';
 
 type Client = { id: string; first_name: string; last_name: string; address: string | null; allergies: string[]; care_plan: string | null; emergency_contact: string | null; phone: string | null };
@@ -84,6 +85,12 @@ export default function ShiftScreen() {
   const [brkTouched, setBrkTouched] = useState(false);
   const [taskBusy, setTaskBusy] = useState<string | null>(null);
   const [sigMissing, setSigMissing] = useState(0);
+  // the worker's own open change request for this shift, and whether they may ask for changes
+  const [change, setChange] = useState<{ id: string; start_time: string; end_time: string } | null>(null);
+  const [canChange, setCanChange] = useState(false);
+  // staff may send the hours they actually worked on a finished shift
+  const [canFix, setCanFix] = useState(false);
+  const [focusedAt, setFocusedAt] = useState(0);
 
   const caregiverId = me?.caregiverId ?? '';
   const apply = useCallback(([s, t, n, d]: Awaited<ReturnType<typeof fetchShift>>) => {
@@ -99,6 +106,22 @@ export default function ShiftScreen() {
     void fetchShift(id, caregiverId).then((r) => { if (alive) apply(r); });
     return () => { alive = false; };
   }, [id, caregiverId, apply]);
+
+  // Re-read on focus: coming back from the request screen shows the request straight away.
+  useFocusEffect(useCallback(() => {
+    let alive = true;
+    void Promise.all([
+      supabase.from('shift_requests').select('id,start_time,end_time').eq('shift_id', id).eq('status', 'pending').maybeSingle(),
+      loadRequestOptions(),
+    ]).then(([r, o]) => {
+      if (!alive) return;
+      setChange(r.error ? null : (r.data as typeof change));
+      setCanChange(!!o?.edits);
+      setCanFix(!!o?.edits && (o?.past_days ?? 0) > 0);
+      setFocusedAt(Date.now());
+    });
+    return () => { alive = false; };
+  }, [id]));
 
   // The planned unpaid break is filled in until the worker types their own.
   const plannedUnpaid = shift && !shift.break_paid ? Number(shift.planned_break_minutes ?? 0) : 0;
@@ -161,6 +184,8 @@ export default function ShiftScreen() {
 
   const started = !!mine?.clock_in_time;
   const ended = !!mine?.clock_out_time;
+  // over: clocked out, or the end time has passed without a clock-in
+  const finished = ended || (!started && focusedAt > 0 && new Date(shift.end_time).getTime() <= focusedAt);
   const address = shift.address ?? shift.sites?.address ?? clients[0]?.address ?? null;
   const tasks = [...(shift.shift_tasks ?? [])].sort((a, b) => a.sort - b.sort);
   const openRequired = tasks.filter((t) => t.mandatory && !t.done_at).length;
@@ -192,11 +217,55 @@ export default function ShiftScreen() {
 
         {pending && <ConfirmCard shiftId={shift.id} onConfirmed={() => void load()} onDeclined={() => router.back()} />}
 
+        {change && finished && (
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: colors.warn }}>
+            <Label>Hours sent to the office</Label>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>
+              {formatDay(change.start_time, org.timezone)}, {formatTime(change.start_time, org.timezone)}-{formatTime(change.end_time, org.timezone)}
+            </Text>
+            <Muted>Waiting for the office to check them.</Muted>
+            <Button title="View, update or withdraw" kind="outline" onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} />
+          </Card>
+        )}
+        {!change && canFix && finished && !locked && !cancelled && clients.length === 1 && team.length <= 1 && (
+          <Pressable onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} accessibilityRole="button" accessibilityLabel="Send the hours you actually worked">
+            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>{started ? 'Times wrong?' : 'Forgot to clock in?'}</Text>
+                <Muted>Send the office the hours you actually worked.</Muted>
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 22 }}>›</Text>
+            </Card>
+          </Pressable>
+        )}
+        {change && !started && !finished && (
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: colors.warn }}>
+            <Label>Change requested</Label>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>
+              {formatDay(change.start_time, org.timezone)}, {formatTime(change.start_time, org.timezone)}-{formatTime(change.end_time, org.timezone)}
+            </Text>
+            <Muted>Waiting for the office. The times above stay until they approve it, and you can&apos;t start the shift until then.</Muted>
+            <Button title="View, update or withdraw" kind="outline" onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} />
+          </Card>
+        )}
+        {!change && canChange && !started && !finished && !locked && !cancelled && clients.length === 1 && team.length <= 1 && (
+          <Pressable onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} accessibilityRole="button" accessibilityLabel="Request a change to this shift">
+            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>Need a different time?</Text>
+                <Muted>Ask the office to change the day, times, type or address.</Muted>
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 22 }}>›</Text>
+            </Card>
+          </Pressable>
+        )}
+
         {cancelled && (
           <Banner text={`This shift was cancelled${shift.cancel_reason ? `: ${shift.cancel_reason}` : '.'}${shift.cancelled_by === 'client' ? ' You will still be paid for it.' : ''}`} />
         )}
         {shift.reject_reason && <Banner tone="warn" text={`The office sent this back: ${shift.reject_reason}`} />}
         <InstructionsCard text={shift.notes} files={shift.shift_attachments ?? []} />
+        <PartsCard shiftId={shift.id} clients={clients} tz={org.timezone} />
 
         {address && (
           <Card>
@@ -266,7 +335,7 @@ export default function ShiftScreen() {
         {error && <Banner text={error} />}
 
         {!started && !ended && (
-          <Button title="Start shift" onPress={start} loading={busy === 'start'} disabled={cancelled} />
+          <Button title="Start shift" onPress={start} loading={busy === 'start'} disabled={cancelled || !!change} />
         )}
         {!started && !ended && !cancelled && shift.geofence_required !== false && (
           <Muted>Starting needs your location: you must be at the client&apos;s address.</Muted>

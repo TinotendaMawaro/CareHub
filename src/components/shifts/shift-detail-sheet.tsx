@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
-  Hourglass, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
+  Hourglass, Megaphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,9 @@ import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
 import { ShiftSetupFields, setupFromShift, setupToDetails, type SetupValue } from "@/components/shifts/shift-setup-fields";
 import { ProgressNote, ShiftAttachments, ShiftCharges, ShiftSignatures, ShiftTrips, WorkerTimes } from "@/components/shifts/shift-extras";
+import { ShiftSplits } from "@/components/shifts/shift-splits";
+import { AdvertiseDialog, AdvertsPanel } from "@/components/shifts/advertise";
+import { PendingRequestBanner } from "@/components/shifts/shift-requests";
 import { useToast } from "@/hooks/use-toast";
 import { useCatalog } from "@/hooks/use-catalog";
 import { useClients } from "@/hooks/use-clients";
@@ -26,7 +29,7 @@ import { useShiftTypes } from "@/hooks/use-shift-types";
 import { supabase } from "@/lib/supabase/client";
 import { subscribeToTable } from "@/lib/supabase/realtime";
 import { formatTime, formatWhen, isoToZonedInput, money, zonedToIso } from "@/lib/format";
-import { NDIS_CANCEL_REASONS, parseRpcError, shiftRpc, type Scope } from "@/lib/shift-rpc";
+import { NDIS_CANCEL_REASONS, parseRpcError, shiftRpc, type FundingPosition, type Scope } from "@/lib/shift-rpc";
 import { resolveShiftType, readableOn } from "@/lib/shift-type";
 import { findWorkerSuggestions, type WorkerSuggestion } from "@/lib/shiftApi";
 import { initials } from "@/lib/avatar";
@@ -57,6 +60,18 @@ const ACTIONS: Record<string, string> = {
   charge_added: "Charge added",
   charge_removed: "Charge removed",
   note_edited: "Progress note corrected",
+  shift_requested: "Requested by staff in the app",
+  travel_billed: "Provider travel billed",
+  billing_split: "Billing split into parts",
+  shift_advertised: "Advertised",
+  advert_interested: "Replied: can do it",
+  advert_declined: "Replied: can't do it",
+  advert_taken: "Took the advertised shift",
+  advert_withdrawn: "Advert withdrawn",
+  split_removed: "Billing split removed",
+  shift_change_approved: "Staff change approved",
+  shift_change_declined: "Staff change declined",
+  shift_request_withdrawn: "Staff withdrew their change request",
 };
 const FIELD_LABELS: Record<string, string> = {
   shift_type_id: "type", bonus_amount: "bonus", planned_break_minutes: "break", break_paid: "break pay",
@@ -84,6 +99,7 @@ export default function ShiftDetailSheet({
   const [splitItem, setSplitItem] = useState("");
   const [splitSleepover, setSplitSleepover] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [advertising, setAdvertising] = useState(false);
   const [copying, setCopying] = useState(false);
   // Bumped on every Copy so the dialog starts fresh, while staying mounted so closing it releases the page lock.
   const [copyKey, setCopyKey] = useState(0);
@@ -96,9 +112,10 @@ export default function ShiftDetailSheet({
   const [chargesTotal, setChargesTotal] = useState(0);
   const [invoiceSent, setInvoiceSent] = useState(false);
   const [editors, setEditors] = useState<Map<string, string>>(new Map());
+  const [funding, setFunding] = useState<FundingPosition[] | null>(null);
   const formKeys = useRef<{ when?: string; edit?: string; setup?: string }>({});
   // Opening or closing the sheet discards unsaved edits. Declared before the loading effect so it runs first.
-  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); }, [shiftId]);
+  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); setFunding(null); }, [shiftId]);
   const [suggested, setSuggested] = useState<WorkerSuggestion[] | null>(null);
 
   const tz = org.timezone;
@@ -180,6 +197,14 @@ export default function ShiftDetailSheet({
   }, [shiftId]);
   useEffect(() => { if (tab === "history") void loadHistory(); }, [tab, loadHistory]);
 
+  // Where each client's plan budget stands with this shift booked.
+  useEffect(() => {
+    if (!shift || tab !== "money") return;
+    let live = true;
+    shiftRpc.funding(shift.id).then((f) => live && setFunding(f)).catch(() => live && setFunding([]));
+    return () => { live = false; };
+  }, [shift, tab]);
+
   // Staff cost: actual pay once approved; otherwise an estimate from the scheduled hours less any unpaid break.
   useEffect(() => {
     if (!shift || shift.approved_at || tab !== "money") return;
@@ -215,6 +240,7 @@ export default function ShiftDetailSheet({
   const inSeries = !!shift?.series_id;
   const revenue = useMemo(() => (shift?.shift_segments ?? []).reduce((a: number, s: any) => a + Number(s.bill_amount), 0), [shift]);
   const workerIds = (shift?.shift_workers ?? []).map((w: any) => w.caregiver_id);
+  const needsStaff = !!shift && workerIds.length < Number(shift.required_workers ?? 1);
   const clientIds = (shift?.shift_clients ?? []).map((c: any) => c.client_id);
   const type = shift ? resolveShiftType({ shiftTypeId: shift.shift_type_id, isSleepover: shift.is_sleepover }, types) : null;
   const tasks = useMemo(() => [...(shift?.shift_tasks ?? [])].sort((a: any, b: any) => a.sort - b.sort), [shift]);
@@ -300,6 +326,9 @@ export default function ShiftDetailSheet({
                   {shift.item_number ? ` | Cost code ${shift.item_number}` : shift.support_family ? ` | Family ${shift.support_family}` : ""}
                 </SheetDescription>
                 <div className="flex flex-wrap gap-2 pt-1">
+                  {editable && needsStaff && (
+                    <Button size="sm" onClick={() => setAdvertising(true)}><Megaphone className="mr-1.5 h-3.5 w-3.5" />Advertise</Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={() => { setCopyKey((k) => k + 1); setCopying(true); }}><Copy className="mr-1.5 h-3.5 w-3.5" />Copy</Button>
                   {cancelled && !approved && (
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Shift rebooked", () => shiftRpc.rebook(shift.id))}><RotateCcw className="mr-1.5 h-3.5 w-3.5" />Rebook</Button>
@@ -347,6 +376,7 @@ export default function ShiftDetailSheet({
               )}
               {shift.pricing_warning && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">Pricing: {shift.pricing_warning}</p>}
               {shift.reject_reason && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">Sent back: {shift.reject_reason}</p>}
+              <PendingRequestBanner shiftId={shift.id} tz={tz} onDecided={() => { void load(); onChanged?.(); }} />
 
               <Tabs value={tab} onValueChange={setTab}>
                 <TabsList className="w-full">
@@ -485,9 +515,18 @@ export default function ShiftDetailSheet({
                         <Button size="sm" aria-label="Assign" disabled={!addWorker || busy} onClick={() => run("Staff assigned", async () => { await shiftRpc.addWorker(shift.id, addWorker, scope); setAddWorker(""); })}><UserPlus className="h-4 w-4" /></Button>
                       </div>
                     )}
-                    {editable && workerIds.length === 0 && (
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Offered to the team", () => shiftRpc.publish(shift.id))}>Offer to staff</Button>
+                    {editable && needsStaff && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setAdvertising(true)}><Megaphone className="mr-1.5 h-3.5 w-3.5" />Advertise to people or teams</Button>
+                        {workerIds.length === 0 && shift.shift_publish_state !== "offered" && (
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => run("Open to all staff", () => shiftRpc.publish(shift.id))}
+                            title="Shows in every worker's app; the first to take it gets it">Open to everyone</Button>
+                        )}
+                        {workerIds.length === 0 && shift.shift_publish_state === "offered" && <Badge variant="outline" className="self-center">Open to everyone in the app</Badge>}
+                      </div>
                     )}
+                    <AdvertsPanel shiftId={shift.id} editable={!!editable} needsStaff={needsStaff}
+                      onAssign={(id, name) => run(`${name} is on the shift`, () => shiftRpc.addWorker(shift.id, id, "this")).then(() => undefined)} />
                   </section>
 
                   <section className="space-y-3 rounded-xl border p-4">
@@ -559,6 +598,20 @@ export default function ShiftDetailSheet({
                 </TabsContent>
 
                 <TabsContent value="money" className="space-y-4">
+                  {funding && funding.some((f) => f.checked) && (
+                    <section aria-label="Plan funding" className="space-y-1 rounded-xl border p-3 text-sm">
+                      <h3 className="font-semibold">Plan funding</h3>
+                      {funding.filter((f) => f.checked).map((f) => {
+                        const c = (shift.shift_clients ?? []).find((x: any) => x.client_id === f.client_id)?.clients;
+                        return (
+                          <p key={f.client_id} className={cn(f.over && "text-destructive")}>
+                            {c ? `${c.first_name} ${c.last_name}` : "Client"}{f.category ? ` (${f.category})` : ""}: {money(f.remaining)} left before this shift, this shift about {money(f.estimate)}
+                            {f.over ? ". Goes over the plan budget." : "."}
+                          </p>
+                        );
+                      })}
+                    </section>
+                  )}
                   <div className="grid grid-cols-3 gap-2 text-center">
                     {[
                       { label: "Billed", value: billable },
@@ -585,6 +638,19 @@ export default function ShiftDetailSheet({
                     ))}
                   </section>
 
+                  <ShiftSplits
+                    shiftId={shift.id}
+                    clients={(shift.shift_clients ?? []).map((c: any) => ({ id: c.client_id, name: `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim() }))}
+                    start={shift.start_time}
+                    end={shift.end_time}
+                    family={shift.support_family}
+                    tz={tz}
+                    step={org.minuteInterval}
+                    editable={!approved && !shift.deleted && !cancelled}
+                    sleepover={!!shift.is_sleepover}
+                    onChanged={() => void load()}
+                  />
+
                   <ShiftCharges
                     shiftId={shift.id}
                     clients={(shift.shift_clients ?? []).map((c: any) => ({ id: c.client_id, name: `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim() }))}
@@ -595,7 +661,7 @@ export default function ShiftDetailSheet({
 
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Staff pay</h3>
-                    {(shift.shift_workers ?? []).length === 0 && <p className="text-sm text-muted-foreground">No staff assigned.</p>}
+                    {(shift.shift_workers ?? []).length === 0 && <p className="text-sm text-muted-foreground">Unassigned.</p>}
                     {(shift.shift_workers ?? []).map((w: any) => (
                       <div key={w.caregiver_id} className="flex justify-between text-sm">
                         <span>{w.caregivers?.name}</span>
@@ -704,6 +770,9 @@ export default function ShiftDetailSheet({
             if (n === 0) throw new Error("not_cancellable: this shift has started, finished or been approved");
           })}
         />
+      )}
+      {shift && (
+        <AdvertiseDialog open={advertising} onOpenChange={setAdvertising} shift={shift} tz={tz} typeName={type?.name} onSent={() => void loadHistory()} />
       )}
       {copyKey > 0 && copyDefaults && (
         <CreateShiftsDialog
