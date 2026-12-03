@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
-  Hourglass, Megaphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
+  FilePen, Hourglass, Megaphone, MonitorSmartphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +72,15 @@ const ACTIONS: Record<string, string> = {
   shift_change_approved: "Staff change approved",
   shift_change_declined: "Staff change declined",
   shift_request_withdrawn: "Staff withdrew their change request",
+  shift_published: "Published to staff",
+  shift_unpublished: "Taken back to draft",
+  shift_handed_back: "Handed back by staff",
+  shift_listed: "Put on the job board",
+  roster_copied: "Copied from another shift",
+  kiosk_note: "Note from the site display",
+};
+const KIOSK_KIND: Record<string, string> = {
+  progress: "Progress", handover: "Handover", enquiry: "Enquiry", feedback: "Feedback", incident: "Incident", injury: "Injury",
 };
 const FIELD_LABELS: Record<string, string> = {
   shift_type_id: "type", bonus_amount: "bonus", planned_break_minutes: "break", break_paid: "break pay",
@@ -351,6 +360,26 @@ export default function ShiftDetailSheet({
                 </div>
               </SheetHeader>
 
+              {shift.published === false ? (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-slate-400 bg-slate-50 p-3 text-sm dark:bg-slate-900/50"
+                  style={{ backgroundImage: "repeating-linear-gradient(135deg, transparent 0 8px, rgba(100,116,139,0.08) 8px 16px)" }}>
+                  <FilePen className="h-4 w-4 shrink-0 text-slate-600" />
+                  <span className="min-w-0 flex-1"><b>Draft.</b> Only the office can see it. Staff aren&apos;t told until you publish.</span>
+                  {!cancelled && (
+                    <Button size="sm" disabled={busy} onClick={() => run("Published. Staff on it have been told.", () => shiftRpc.publishRoster([shift.id]))}>
+                      <Megaphone className="mr-1.5 h-3.5 w-3.5" />Publish
+                    </Button>
+                  )}
+                </div>
+              ) : org.draftRostering && editable && new Date(shift.start_time).getTime() > Date.now() && (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />Published{shift.published_at ? ` ${formatWhen(shift.published_at, tz)}` : ""}. Staff can see it.
+                  <button type="button" className="ml-auto font-medium text-primary hover:underline disabled:opacity-50" disabled={busy}
+                    onClick={() => window.confirm("Take this shift back to draft? Staff on it are told it's being changed, and it disappears from their app until you publish again.")
+                      && run("Back to draft", () => shiftRpc.unpublishRoster([shift.id]))}>Back to draft</button>
+                </div>
+              )}
+
               {approved && (
                 <p className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0" />
@@ -527,6 +556,18 @@ export default function ShiftDetailSheet({
                     )}
                     <AdvertsPanel shiftId={shift.id} editable={!!editable} needsStaff={needsStaff}
                       onAssign={(id, name) => run(`${name} is on the shift`, () => shiftRpc.addWorker(shift.id, id, "this")).then(() => undefined)} />
+                    {org.handbackEnabled && editable && (
+                      <label className="flex items-start gap-2 border-t pt-3 text-sm">
+                        <Checkbox checked={shift.allow_handback !== false} disabled={busy} className="mt-0.5"
+                          onCheckedChange={(v) => run(v ? "Staff can hand this shift back" : "Hand-backs locked for this shift", async () => {
+                            const ids = await idsInScope();
+                            const { error } = await supabase.from("shifts").update({ allow_handback: !!v }).in("id", ids);
+                            if (error) throw error;
+                          })} />
+                        <span><b>Staff can hand this shift back</b>
+                          <span className="block text-xs text-muted-foreground">Up to {org.handbackHours} hours before it starts, with a reason. Untick for shifts that must not be dropped.</span></span>
+                      </label>
+                    )}
                   </section>
 
                   <section className="space-y-3 rounded-xl border p-4">
@@ -724,7 +765,12 @@ export default function ShiftDetailSheet({
                           <p className="flex items-center gap-1.5 font-medium"><History className="h-3.5 w-3.5 text-muted-foreground" />{ACTIONS[h.action] ?? h.action.replace(/_/g, " ")}</p>
                           <p className="text-xs text-muted-foreground">{h.who} · {formatWhen(h.created_at, tz)}</p>
                           {fields && <p className="text-xs">Changed: {fields}</p>}
-                          {h.reason && <p className="text-xs">&ldquo;{h.reason}&rdquo;</p>}
+                          {h.action === "kiosk_note" && (
+                            <p className="flex items-center gap-1 text-xs font-medium">
+                              <MonitorSmartphone className="h-3 w-3" />{KIOSK_KIND[h.meta?.kind] ?? "Note"} by {h.meta?.author ?? "someone"}
+                            </p>
+                          )}
+                          {h.reason && <p className={cn("text-xs", h.action === "kiosk_note" && ["incident", "injury"].includes(h.meta?.kind) && "font-medium text-rose-700")}>&ldquo;{h.reason}&rdquo;</p>}
                         </li>
                       );
                     })}

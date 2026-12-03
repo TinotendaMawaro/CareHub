@@ -34,6 +34,10 @@ const DEFAULT_ORG: Organisation = {
   clientTypes: [],
   jobTitles: [],
   advertAutoAssign: false,
+  draftRostering: false,
+  handbackEnabled: false,
+  handbackHours: 48,
+  handbackToBoard: false,
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -77,6 +81,10 @@ export function mapOrganisation(r: any): Organisation {
     clientTypes: Array.isArray(r.client_types) ? r.client_types : [],
     jobTitles: Array.isArray(r.job_titles) ? r.job_titles : [],
     advertAutoAssign: !!r.advert_auto_assign,
+    draftRostering: !!r.draft_rostering,
+    handbackEnabled: !!r.handback_enabled,
+    handbackHours: Math.max(0, Math.min(720, Number(r.handback_hours ?? 48))),
+    handbackToBoard: !!r.handback_to_board,
   };
 }
 
@@ -95,6 +103,8 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     staffChooseService: "staff_choose_service", fundingCheck: "funding_check",
     staffPastDays: "staff_past_days", emailNotices: "email_notices",
     clientTypes: "client_types", jobTitles: "job_titles", advertAutoAssign: "advert_auto_assign",
+    // draftRostering is changed only through set_draft_rostering, which also publishes or holds back shifts
+    handbackEnabled: "handback_enabled", handbackHours: "handback_hours", handbackToBoard: "handback_to_board",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;

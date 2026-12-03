@@ -70,6 +70,73 @@ export function ConfirmCard({ shiftId, onConfirmed, onDeclined }: { shiftId: str
 
 /* ---------------------------------------------------------------------------------------------- */
 
+/** A confirmed shift the worker can no longer do: hand it back with a reason, up to the cut-off. */
+export function HandBackCard({ shiftId, startTime, hours, tz, now, officePhone, onDone }: {
+  shiftId: string; startTime: string; hours: number; tz: string; now: number; officePhone?: string; onDone: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const deadline = new Date(new Date(startTime).getTime() - hours * 3_600_000);
+  const tooLate = now > deadline.getTime();
+  const when = `${deadline.toLocaleDateString('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' })}, ${formatTime(deadline.toISOString(), tz)}`;
+
+  function confirm() {
+    Alert.alert('Hand back this shift?', 'You will come off the shift and the office will find someone else.', [
+      { text: 'Keep it', style: 'cancel' },
+      { text: 'Hand it back', style: 'destructive', onPress: () => void send() },
+    ]);
+  }
+  async function send() {
+    setBusy(true);
+    try {
+      const r = await rpc<{ board: boolean; told: number }>('hand_back_shift', { p_shift: shiftId, p_reason: reason.trim() });
+      Alert.alert('Shift handed back', r.board ? 'The office has been told and the shift is open for others to take.' : 'The office has been told so they can find someone else.', [{ text: 'OK', onPress: onDone }]);
+    } catch (e) {
+      Alert.alert('Could not hand it back', parseError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel="Can't make it? Hand back this shift">
+        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>{"Can't make it?"}</Text>
+            <Muted>{tooLate ? 'It is too close to the start to hand back in the app.' : `You can hand this shift back until ${when}.`}</Muted>
+          </View>
+          <Text style={{ color: colors.muted, fontSize: 18 }}>›</Text>
+        </Card>
+      </Pressable>
+    );
+  }
+  return (
+    <Card style={{ borderWidth: 2, borderColor: colors.danger }}>
+      <Label>Hand back this shift</Label>
+      {tooLate ? (
+        <>
+          <Muted>Shifts can be handed back up to {hours} hours before they start. Please call the office so they can cover it.</Muted>
+          {officePhone ? <Button title={`Call the office (${officePhone})`} onPress={() => void Linking.openURL(`tel:${officePhone.replace(/s+/g, '')}`)} style={{ marginTop: 6 }} /> : null}
+          <Button title="Back" kind="outline" onPress={() => setOpen(false)} style={{ marginTop: 6 }} />
+        </>
+      ) : (
+        <View style={{ gap: 8, marginTop: 4 }}>
+          <Muted>{"Handing back may disrupt the client's care. The office sees your reason."}</Muted>
+          <Input value={reason} onChangeText={setReason} placeholder="Why can't you make it?" maxLength={500} multiline />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button title="Hand back" kind="danger" onPress={confirm} loading={busy} disabled={reason.trim().length < 3} style={{ flex: 1 }} />
+            <Button title="Back" kind="outline" onPress={() => setOpen(false)} style={{ flex: 1 }} />
+          </View>
+        </View>
+      )}
+    </Card>
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+
 const fileSize = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 export function InstructionsCard({ text, files }: { text: string | null; files: Attachment[] }) {

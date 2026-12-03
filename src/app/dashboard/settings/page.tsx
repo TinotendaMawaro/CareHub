@@ -9,6 +9,7 @@ import { ShiftTypesCard } from "@/components/settings/shift-types-card";
 import { EmailNoticesCard } from "@/components/settings/email-notices-card";
 import { TeamsCard } from "@/components/settings/teams-card";
 import { CategoriesCard } from "@/components/settings/categories-card";
+import { DraftRosteringCard } from "@/components/settings/draft-rostering-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -190,6 +191,31 @@ function SettingsInner() {
                 <Checkbox disabled={ro} checked={draft.showTypeTags} onCheckedChange={(v) => set("showTypeTags", !!v)} />
                 <span><b>Show shift type colour tags on the calendar.</b><br /><span className="text-muted-foreground">Turn off for a calmer calendar. Types still show inside each shift.</span></span>
               </label>
+            </CardContent>
+          </Card>
+          <DraftRosteringCard readOnly={ro} />
+          <Card className="mt-4" id="hand-backs">
+            <CardHeader>
+              <CardTitle>Handing back shifts</CardTitle>
+              <CardDescription>Let staff give up a shift in the app when they can no longer do it, with a reason. You&apos;re told straight away. You can lock single shifts that must not be dropped.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox disabled={ro} checked={draft.handbackEnabled} onCheckedChange={(v) => set("handbackEnabled", !!v)} />
+                <span><b>Staff can hand back shifts in the app.</b><br /><span className="text-muted-foreground">Shifts asking staff to confirm can always be declined while they wait for a reply.</span></span>
+              </label>
+              <div className={draft.handbackEnabled ? "space-y-4" : "pointer-events-none space-y-4 opacity-50"}>
+                <div className="max-w-xs">
+                  <Label htmlFor="handback-hours">Latest hand-back, hours before the start</Label>
+                  <Input id="handback-hours" type="number" min={0} max={720} disabled={ro || !draft.handbackEnabled} value={draft.handbackHours}
+                    onChange={(e) => set("handbackHours", Math.max(0, Math.min(720, Math.round(Number(e.target.value) || 0))))} />
+                  <p className="mt-1 text-xs text-muted-foreground">{draft.handbackHours >= 24 ? `${Math.floor(draft.handbackHours / 24)} day${draft.handbackHours >= 48 ? "s" : ""}${draft.handbackHours % 24 ? ` ${draft.handbackHours % 24} h` : ""}` : `${draft.handbackHours} hours`}. Closer than that, staff are asked to call you.</p>
+                </div>
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox disabled={ro || !draft.handbackEnabled} checked={draft.handbackToBoard} onCheckedChange={(v) => set("handbackToBoard", !!v)} />
+                  <span><b>Put handed-back shifts straight on the job board.</b><br /><span className="text-muted-foreground">Anyone free can take it in the app. The client&apos;s regular staff are messaged first.</span></span>
+                </label>
+              </div>
             </CardContent>
           </Card>
           <Card className="mt-4" id="staff-requests">

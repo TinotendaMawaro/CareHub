@@ -218,6 +218,8 @@ export function mapShift(r: any, clients: Client[] = [], caregivers: Caregiver[]
     dropoffAddress: optStr(r.dropoff_address),
     cancelledBy: r.cancelled_by ?? undefined,
     cancelNdisReason: r.cancel_ndis_reason ?? undefined,
+    published: r.published !== false,
+    allowHandback: r.allow_handback !== false,
     ...shiftNames(r, clients, caregivers),
   };
 }

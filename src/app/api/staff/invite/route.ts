@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { getRequestContext, getSupabaseAdmin } from '@/lib/supabase/server';
 
-const ROLES = ['admin', 'manager', 'office', 'caregiver'] as const;
+const ROLES = ['admin', 'manager', 'office', 'caregiver', 'kiosk'] as const;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Role = (typeof ROLES)[number];
 
 /**
  * Creates a login for a new team member.
  *  - support workers get a profile and a caregivers row (so they can be rostered),
- *  - office staff get a profile only.
+ *  - office staff get a profile only,
+ *  - site displays (kiosk) get a profile linked to the sites whose roster they show.
  * Office staff may add workers and office users; only an admin may create admins or managers.
  * Uses the service role key, so every check happens here, before anything is written.
  */
@@ -40,6 +42,10 @@ export async function POST(request: NextRequest) {
   }
   if ((role === 'admin' || role === 'manager') && ctx.role !== 'admin') {
     return NextResponse.json({ error: 'Only an admin can create admins or managers' }, { status: 403 });
+  }
+  const siteIds: string[] = Array.isArray(body.siteIds) ? [...new Set<string>(body.siteIds.map(String))] : [];
+  if (role === 'kiosk' && (siteIds.length === 0 || siteIds.length > 50 || !siteIds.every((s) => UUID.test(s)))) {
+    return NextResponse.json({ error: 'Pick at least one site for the display' }, { status: 400 });
   }
 
   // Shown once to the inviter to hand over; the person should change it after first sign-in.
@@ -78,6 +84,13 @@ export async function POST(request: NextRequest) {
       .single();
     if (cgError) return rollback(cgError.message);
     caregiverId = cg.id;
+  }
+  if (role === 'kiosk') {
+    const { error: siteError } = await admin.from('kiosk_sites').insert(siteIds.map((site_id) => ({ profile_id: uid, site_id })));
+    if (siteError) {
+      await admin.from('profiles').delete().eq('id', uid);
+      return rollback(siteError.message);
+    }
   }
 
   return NextResponse.json({ userId: uid, caregiverId, tempPassword, role });

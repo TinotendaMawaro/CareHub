@@ -95,6 +95,12 @@ export type ShiftTravel = {
   trips: { id: string; kind: "to_shift" | "return"; km: number; minutes: number | null; claimable: number; worker: string }[];
 };
 
+export type CopyRosterResult = {
+  created: number; duplicates: number; recurring: number; hours: number; draft: boolean; staff_told: number; dry_run: boolean;
+  shift_ids: string[];
+  dropped: { date: string; staff: string; client: string; reason: "busy" | "leave" | "inactive" }[];
+};
+
 export type FundingPosition = {
   client_id: string; checked: boolean; reason?: string; over?: boolean; hours: number; hours_left?: number | null;
   estimate?: number; remaining?: number; category?: string;
@@ -152,6 +158,15 @@ export const shiftRpc = {
   advertise: (shiftId: string, staffIds: string[], teamIds: string[], message: string) =>
     call<{ sent: number; busy: number }>("advertise_shift", { p_shift: shiftId, p_staff: staffIds, p_teams: teamIds, p_message: message }),
   withdrawAdvert: (shiftId: string) => call<number>("withdraw_advert", { p_shift: shiftId }),
+  publishRoster: (ids: string[]) => call<{ published: number; staff: number; unassigned: number }>("publish_roster", { p_ids: ids }),
+  unpublishRoster: (ids: string[]) => call<{ unpublished: number; staff: number }>("unpublish_roster", { p_ids: ids }),
+  setDraftRostering: (on: boolean, from: string | null = null) =>
+    call<{ on: boolean; unpublished?: number; published?: number; staff?: number }>("set_draft_rostering", { p_on: on, p_from: from }),
+  copyRoster: (p: { from: string; to: string; target: string; keepStaff: boolean; dryRun: boolean; clients?: string[] | null; staff?: string[] | null }) =>
+    call<CopyRosterResult>("copy_roster", {
+      p_from: p.from, p_to: p.to, p_target: p.target, p_keep_staff: p.keepStaff, p_dry_run: p.dryRun,
+      p_clients: p.clients?.length ? p.clients : null, p_staff: p.staff?.length ? p.staff : null,
+    }),
   approve: (shiftId: string, useScheduled = false) => call<void>("approve_shift", { p_shift: shiftId, p_use_scheduled: useScheduled }),
   approveMany: (ids: string[], useScheduled = false) =>
     call<{ approved: number; failed: { shift_id: string; error: string }[] }>("approve_shifts", { p_ids: ids, p_use_scheduled: useScheduled }),

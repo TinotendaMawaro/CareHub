@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, Building2, CalendarDays, ChevronLeft, ChevronRight, Contact, EyeOff, Filter, Gift, Hourglass, Lock, Moon,
+  AlertTriangle, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Contact, Copy, EyeOff, FilePen, Filter, Gift, Hourglass, Lock, Megaphone, Moon,
   Plus, Printer, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -12,6 +12,8 @@ import { Calendar } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { CopyRosterDialog, PublishDialog, ShiftPreview } from "@/components/scheduling/roster-publish";
 import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import ShiftDetailSheet from "@/components/shifts/shift-detail-sheet";
 import { useCaregivers } from "@/hooks/use-caregivers";
@@ -87,6 +89,7 @@ const LEGEND: [string, string][] = [
   ["Booked", TONE.Scheduled], ["Running late", TONE.Late], ["Happening now", TONE["In Progress"]], ["Finished", TONE.Completed],
   ["Approved", TONE.approved], ["No show", TONE["No Show"]], ["Cancelled, client billed", TONE.cancelClient], ["Cancelled, no charge", TONE.cancelUs],
 ];
+const DRAFT_BG = "repeating-linear-gradient(135deg, transparent 0 6px, rgba(100,116,139,0.10) 6px 12px)";
 const movable = (s: Shift) => !s.approvedAt && !s.clockInTime && !["Cancelled", "Completed", "In Progress", "No Show"].includes(s.status);
 
 type Row = { id: string; name: string; avatar?: string | null; sub?: string; kind: "staff" | "client" | "site" | "open"; note?: boolean };
@@ -131,6 +134,8 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const [openId, setOpenId] = useState<string | null>(null);
   const [create, setCreate] = useState<{ date: string; clientIds?: string[]; workerIds?: string[]; siteId?: string; times?: { start: string; end: string } } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   // Keyboard: left/right to move, T for today, D W F M for the view.
   useEffect(() => {
@@ -279,7 +284,21 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const billed = visible.reduce((a, s) => a + (meta.billed[s.id] ?? 0), 0);
   const staffOn = new Set(live.flatMap(workersOf)).size;
 
-  const chipProps = { tz, compact: view.compact, types, meta, hasNote, busyId, onOpen: setOpenId };
+  const drafts = visible.filter((s) => s.published === false && s.status !== "Cancelled");
+  const describe = (s: Shift) => ({
+    staff: workersOf(s).map((w) => staffName.get(w) ?? "Staff"),
+    clients: clientsOf(s).map(clientName),
+    site: s.siteId ? siteName.get(s.siteId) ?? null : null,
+  });
+  // what the copy dialog can narrow to: the people picked in the filter (teams count as their members)
+  const pickedClients = view.filters.people.filter((p) => p.kind === "client").map((p) => p.id);
+  const pickedStaff = [...new Set(view.filters.people.flatMap((p) => (p.kind === "staff" ? [p.id] : p.kind === "team" ? membersOf[p.id] ?? [] : [])))];
+  const pickedLabel = view.filters.people.length
+    ? view.filters.people.map((p) => (p.kind === "staff" ? staffName.get(p.id) : p.kind === "client" ? clientName(p.id) : teams.find((t) => t.id === p.id)?.name)).filter(Boolean).join(", ")
+    : null;
+  const periodName = view.range === "fortnight" ? "fortnight" : view.range;
+
+  const chipProps = { tz, compact: view.compact, types, meta, hasNote, busyId, onOpen: setOpenId, describe };
 
   return (
     <div className="space-y-4">
@@ -289,7 +308,19 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           <h1 className="font-headline text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
           <p className="text-sm text-muted-foreground">{description ?? `Plan the ${view.range === "fortnight" ? "fortnight" : view.range} by staff, client or site. Drag to reassign, click to edit.`}</p>
         </div>
-        <Button onClick={() => newShift(null, days.includes(today) ? today : days[0])} className="shadow-sm"><Plus className="mr-1 h-4 w-4" />New shift</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {view.range !== "month" && (
+            <Button variant="outline" onClick={() => setCopying(true)} title={`Copy this ${periodName} to another ${periodName}`}><Copy className="mr-1.5 h-4 w-4" />Copy {periodName}</Button>
+          )}
+          {drafts.length > 0 ? (
+            <Button variant="secondary" onClick={() => setPublishing(true)} className="border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15">
+              <Megaphone className="mr-1.5 h-4 w-4" />Publish {drafts.length}
+            </Button>
+          ) : org.draftRostering ? (
+            <span className="flex h-10 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground"><CheckCircle2 className="h-4 w-4 text-emerald-600" />All published</span>
+          ) : null}
+          <Button onClick={() => newShift(null, days.includes(today) ? today : days[0])} className="shadow-sm"><Plus className="mr-1 h-4 w-4" />New shift</Button>
+        </div>
       </div>
 
       {/* toolbar */}
@@ -364,6 +395,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
       </div>
 
       {/* the board */}
+      <TooltipProvider delayDuration={450} skipDelayDuration={150}>
       <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
         {loading ? (
           <div className="p-10 text-center text-muted-foreground">Loading the roster...</div>
@@ -389,12 +421,14 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           </>
         )}
       </div>
+      </TooltipProvider>
 
       {/* legend */}
       <details className="group rounded-xl border bg-card/60 px-3 py-2 text-xs text-muted-foreground">
         <summary className="cursor-pointer select-none font-medium text-foreground/80">Colours, icons and shortcuts</summary>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
           {LEGEND.map(([k, cls]) => <span key={k} className="flex items-center gap-1.5"><span className={cn("h-3.5 w-6 rounded ring-1", cls)} />{k}</span>)}
+          <span className="flex items-center gap-1.5"><span className="h-3.5 w-6 rounded border border-dashed border-slate-400" style={{ backgroundImage: DRAFT_BG }} />Draft (staff can't see it yet)</span>
           <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-rose-500" />Needs attention</span>
           <span className="flex items-center gap-1"><Repeat className="h-3 w-3" />Repeats</span>
           <span className="flex items-center gap-1"><Scissors className="h-3 w-3" />Billed in parts</span>
@@ -409,6 +443,11 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
       </details>
 
       <ShiftDetailSheet shiftId={openId} onClose={() => setOpenId(null)} />
+      <PublishDialog open={publishing} onClose={() => setPublishing(false)} drafts={drafts} staffName={(id) => staffName.get(id) ?? "Staff"}
+        rangeLabel={`${rangeTitle(view.range, view.anchor)}${filtering ? ", filtered" : ""}`} />
+      <CopyRosterDialog open={copying} onClose={() => setCopying(false)} from={days[0]} to={days[days.length - 1]} periodName={periodName}
+        filterClients={pickedClients} filterStaff={pickedStaff} filterLabel={pickedLabel}
+        onCopied={(target) => set("anchor", target)} />
       {create && (
         <CreateShiftsDialog key={JSON.stringify(create)} isOpen onClose={() => setCreate(null)}
           defaults={{ date: create.date, clientIds: create.clientIds, workerIds: create.workerIds, siteId: create.siteId, times: create.times }} />
@@ -591,6 +630,7 @@ function ChipGroup({ title, items, on, onToggle }: { title: string; items: { id:
 type ChipCtx = {
   tz: string; compact: boolean; types: ReturnType<typeof useShiftTypes>["types"];
   meta: ReturnType<typeof useRosterMeta>; hasNote: (clientId: string) => boolean; busyId: string | null; onOpen: (id: string) => void;
+  describe: (s: Shift) => { staff: string[]; clients: string[]; site: string | null };
 };
 
 function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
@@ -600,24 +640,29 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
   const reasons = attentionReasons(s);
   const canDrag = !!dragFrom && movable(s);
   const note = clientsOf(s).some(ctx.hasNote);
+  const draft = s.published === false;
+  const d = ctx.describe(s);
   return (
+    <Tooltip>
+    <TooltipTrigger asChild>
     <button
       type="button"
       draggable={canDrag}
       onDragStart={(e) => { e.dataTransfer.setData("text/plain", `${s.id}|${dragFrom}`); e.dataTransfer.effectAllowed = "move"; }}
       onClick={() => ctx.onOpen(s.id)}
-      title={[
-        `${formatTime(s.startTime, ctx.tz)}-${formatTime(s.endTime, ctx.tz)}`, type.name, label,
+      aria-label={[
+        `${formatTime(s.startTime, ctx.tz)}-${formatTime(s.endTime, ctx.tz)}`, type.name, label, draft ? "Draft" : "",
         s.status === "Cancelled" ? "Cancelled" : s.approvedAt ? "Approved" : s.status,
         ...reasons, ctx.meta.split.has(s.id) ? "Billed in parts" : "", note ? "Client has an office note" : "",
-      ].filter(Boolean).join(" · ")}
-      style={style}
+      ].filter(Boolean).join(", ")}
+      style={draft ? { ...style, backgroundImage: DRAFT_BG } : style}
       className={cn(
         "group/chip relative block w-full min-w-0 overflow-hidden rounded-lg text-left text-xs shadow-[0_1px_0_rgba(0,0,0,0.04)] ring-1 ring-inset transition-all",
         "hover:z-10 hover:-translate-y-px hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
         toneOf(s), ctx.compact ? "px-1.5 py-0.5" : "px-2 py-1",
         canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
         ctx.busyId === s.id && "animate-pulse",
+        draft && "opacity-80 outline-dashed outline-1 -outline-offset-1 outline-slate-400 ring-transparent",
         className,
       )}
     >
@@ -636,6 +681,7 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
             {s.awaitingConfirmation && <Hourglass className="h-3 w-3 text-amber-600" aria-label="Waiting for confirmation" />}
             {s.isSleepover && <Moon className="h-3 w-3" aria-label="Sleepover" />}
             {!!s.bonusAmount && <Gift className="h-3 w-3 text-emerald-600" aria-label="Bonus" />}
+            {draft && <FilePen className="h-3 w-3" aria-label="Draft" />}
           </span>
         </span>
         <span className="block truncate font-medium opacity-90">{label}</span>
@@ -643,6 +689,11 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
       </span>
       {children}
     </button>
+    </TooltipTrigger>
+    <TooltipContent side="right" align="start" className="hidden sm:block">
+      <ShiftPreview s={s} tz={ctx.tz} typeName={type.name} typeColour={type.colour} staff={d.staff} clients={d.clients} site={d.site} reasons={reasons} />
+    </TooltipContent>
+    </Tooltip>
   );
 }
 

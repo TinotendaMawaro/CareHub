@@ -101,6 +101,10 @@ export type Shift = {
   dropoffAddress?: string;
   cancelledBy?: 'client' | 'provider';
   cancelNdisReason?: 'health' | 'family' | 'transport' | 'other';
+  /** False while the shift is a draft that only the office can see. */
+  published?: boolean;
+  /** Staff may hand this shift back in the app (when the organisation allows hand-backs). */
+  allowHandback?: boolean;
 };
 
 export type ShiftType = {
@@ -563,6 +567,13 @@ export type Organisation = {
   jobTitles: string[];
   /** The first person to say yes to an advertised shift is put on it straight away. */
   advertAutoAssign: boolean;
+  /** New shifts start as drafts only the office can see, until they are published. Changed with set_draft_rostering. */
+  draftRostering: boolean;
+  /** Staff can hand back a shift in the app, up to handbackHours before it starts. */
+  handbackEnabled: boolean;
+  handbackHours: number;
+  /** A handed-back shift goes straight onto the job board (open to everyone). */
+  handbackToBoard: boolean;
 };
 
 export type EmailNotice = "requests" | "cancellations" | "shifts";

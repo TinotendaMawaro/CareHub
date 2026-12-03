@@ -1540,3 +1540,150 @@ describe('teams and adverts', () => {
     await rejects(db.query(`update public.clients set client_type = '' where id = $1`, [CL[1]]), /check/);
   });
 });
+
+describe('draft rosters, copy roster, hand back, site display', () => {
+  const MAPLE = '30000000-0000-0000-0000-000000000001';
+  const KIOSK = '00000000-0000-0000-0000-0000000000c1';
+  const sees = async (user, id) => (await as(db, user, () => db.query(`select id from public.shifts where id = $1`, [id]))).rows.length === 1;
+  const notesFor = (user, shift) => q(`select title, message, type from public.notifications where user_id = $1 and data->>'shift_id' = $2 order by "timestamp"`, [user, shift]);
+  const lastNote = async (user) => one(`select title, message, type, data from public.notifications where user_id = $1 order by "timestamp" desc, id desc limit 1`, [user]);
+  const mk = async (p) => (await create({ support_family: 'community', ...p })).shift_ids;
+
+  test('draft rostering: staff only see published shifts and get one summary when the roster goes out', async () => {
+    await rejects(rpc(U.w1, 'set_draft_rostering', [true, null]), /forbidden/);
+    assert.deepEqual(await rpc(U.office, 'set_draft_rostering', [true, null]), { on: true, unpublished: 0 });
+    try {
+      const [a] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2036-11-03', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      assert.equal((await one(`select published from public.shifts where id = $1`, [a])).published, false);
+      assert.equal(await sees(U.w1, a), false, 'a draft is hidden from the worker on it');
+      assert.equal((await as(db, U.w1, () => db.query(`select 1 from public.shift_workers where shift_id = $1`, [a]))).rows.length, 0);
+      assert.equal((await notesFor(U.w1, a)).length, 0, 'no message about a draft');
+      assert.equal(await sees(U.office, a), true);
+
+      assert.deepEqual(await rpc(U.office, 'publish_roster', [[a]]), { published: 1, staff: 1, unassigned: 0 });
+      assert.equal(await sees(U.w1, a), true);
+      assert.equal((await lastNote(U.w1)).title, 'New shift');
+
+      const [b] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2036-11-04', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      const [c] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2036-11-06', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      const [d] = await mk({ client_ids: [CL[1]], worker_ids: [], date: '2036-11-07', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      assert.deepEqual(await rpc(U.office, 'publish_roster', [[b, c, d]]), { published: 3, staff: 1, unassigned: 1 });
+      const sum = await lastNote(U.w1);
+      assert.equal(sum.title, 'Your roster is out');
+      assert.match(sum.message, /2 shifts from Tue 04 Nov to Thu 06 Nov/);
+
+      // back to draft: the worker is told, without a link to the hidden shift
+      assert.deepEqual(await rpc(U.office, 'unpublish_roster', [[b]]), { unpublished: 1, staff: 1 });
+      assert.equal(await sees(U.w1, b), false);
+      const told = await lastNote(U.w1);
+      assert.equal(told.title, 'Shift taken back for changes');
+      assert.equal(told.data.shift_id, undefined);
+
+      // offering a draft to everyone publishes it
+      const [e] = await mk({ client_ids: [CL[2]], worker_ids: [], date: '2036-11-08', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      await rpc(U.office, 'publish_shift', [e]);
+      assert.equal((await one(`select published from public.shifts where id = $1`, [e])).published, true);
+      assert.equal(await sees(U.w2, e), true, 'everyone can see an open shift');
+    } finally {
+      const off = await rpc(U.office, 'set_draft_rostering', [false, null]);
+      assert.equal(off.on, false);
+      assert.ok(off.published >= 1, 'turning it off publishes the drafts');
+    }
+    assert.equal((await one(`select count(*)::int n from public.shifts where not published and not deleted and end_time > now()`)).n, 0);
+  });
+
+  test('copy roster: dry run first, duplicates and recurring skipped, staff on leave left off, one summary', async () => {
+    const [a] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2036-12-01', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    const [b] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w2], date: '2036-12-02', blocks: [{ start_time: '13:00', end_time: '15:00' }] });
+    const [c] = await mk({ client_ids: [CL[2]], worker_ids: [CG.w3], date: '2036-12-03', blocks: [{ start_time: '10:00', end_time: '12:00' }] });
+    await rpc(U.office, 'set_shift_details', [[c], { tasks: [{ label: 'Lunch', mandatory: true }] }]).catch(() =>
+      db.query(`insert into public.shift_tasks (shift_id, label, mandatory) values ($1, 'Lunch', true)`, [c]));
+    await mk({ client_ids: [CL[3]], worker_ids: [], date: '2036-12-04', blocks: [{ start_time: '10:00', end_time: '11:00' }], repeat: { freq: 'daily', until: '2036-12-05' } });
+    await mk({ client_ids: [CL[0]], worker_ids: [], date: '2036-12-08', blocks: [{ start_time: '09:00', end_time: '11:00' }] }); // already there
+    await db.query(`insert into public.time_off_requests (caregiver_id, start_date, end_date, status) values ($1, '2036-12-09', '2036-12-09', 'Approved')`, [CG.w2]);
+
+    await rejects(rpc(U.w1, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-08']), /forbidden/);
+    await rejects(rpc(U.office, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-05']), /overlap/);
+
+    const before = (await one(`select count(*)::int n from public.shifts`)).n;
+    const dry = await rpc(U.office, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-08', true, true]);
+    assert.equal(dry.created, 2);
+    assert.equal(dry.duplicates, 1);
+    assert.equal(dry.recurring, 2);
+    assert.deepEqual(dry.dropped.map((x) => [x.staff, x.reason, x.date]), [['Walt Two', 'leave', '2036-12-09']]);
+    assert.equal((await one(`select count(*)::int n from public.shifts`)).n, before, 'a dry run changes nothing');
+
+    const w3Before = (await q(`select 1 from public.notifications where user_id = $1`, [U.w3])).length;
+    const run = await rpc(U.office, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-08']);
+    assert.equal(run.created, 2);
+    assert.equal(run.shift_ids.length, 2);
+    const copies = await q(`select s.id, s.client_id, to_char(s.start_time at time zone 'Australia/Sydney', 'YYYY-MM-DD HH24:MI') st,
+                                   (select array_agg(caregiver_id) from public.shift_workers w where w.shift_id = s.id) ws,
+                                   (select count(*)::int from public.shift_tasks t where t.shift_id = s.id) tasks
+                              from public.shifts s where s.id = any ($1) order by s.start_time`, [run.shift_ids]);
+    assert.deepEqual(copies.map((x) => [x.st, x.ws, x.tasks]), [['2036-12-09 13:00', null, 0], ['2036-12-10 10:00', [CG.w3], 1]]);
+    assert.equal((await q(`select 1 from public.notifications where user_id = $1`, [U.w3])).length, w3Before + 1, 'one message, not one per shift');
+    assert.ok(a && b);
+  });
+
+  test('hand back: off by default, needs a reason, respects the cut-off and locks, can go to the job board', async () => {
+    const [a] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2036-12-20', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(rpc(U.w1, 'hand_back_shift', [a, 'Sick']), /not_allowed/);
+    await db.query(`update public.organisation set handback_enabled = true, handback_hours = 48, handback_to_board = true`);
+    try {
+      await db.query(`insert into public.client_caregivers (client_id, caregiver_id) values ($1, $2) on conflict do nothing`, [CL[1], CG.w2]);
+      await rejects(rpc(U.w2, 'hand_back_shift', [a, 'Not mine']), /not_assigned/);
+      await rejects(rpc(U.w1, 'hand_back_shift', [a, ' ']), /reason_required/);
+      assert.deepEqual(await rpc(U.w1, 'hand_back_shift', [a, 'Family emergency']), { board: true, told: 1 });
+      const s = await one(`select caregiver_id, shift_publish_state from public.shifts where id = $1`, [a]);
+      assert.deepEqual({ ...s }, { caregiver_id: null, shift_publish_state: 'offered' });
+      const office = (await notesFor(U.office, a)).at(-1);
+      assert.equal(office.type, 'handback');
+      assert.match(office.message, /Wendy One can't do .*: Family emergency\. It's on the job board and 1 of the client's regular staff were told\./);
+      assert.equal((await notesFor(U.w2, a)).at(-1).title, 'Shift up for grabs');
+      assert.equal((await one(`select reason from public.activity_log where shift_id = $1 and action = 'shift_handed_back'`, [a])).reason, 'Family emergency');
+      // the regular team member can take it
+      await rpc(U.w2, 'accept_offered_shift', [a]);
+
+      const [b] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2036-12-21', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      await db.query(`update public.shifts set allow_handback = false where id = $1`, [b]);
+      await rejects(rpc(U.w1, 'hand_back_shift', [b, 'Busy']), /locked/);
+
+      const soon = (await one(`insert into public.shifts (client_id, start_time, end_time) values ($1, now() + interval '3 hours', now() + interval '5 hours') returning id`, [CL[2]])).id;
+      await db.query(`insert into public.shift_workers (shift_id, caregiver_id, role) values ($1, $2, 'primary')`, [soon, CG.w3]);
+      await rejects(rpc(U.w3, 'hand_back_shift', [soon, 'Car broke down']), /too_late: .*48 hours/);
+    } finally {
+      await db.query(`update public.organisation set handback_enabled = false, handback_to_board = false`);
+    }
+  });
+
+  test('site display: read-only roster for its sites, signed notes, incidents alert the office', async () => {
+    await db.query(`insert into auth.users (id, email) values ($1, 'kiosk@x.test')`, [KIOSK]);
+    await db.query(`insert into public.profiles (id, email, first_name, last_name, role) values ($1, 'kiosk@x.test', 'Maple', 'Display', 'kiosk')`, [KIOSK]);
+    await as(db, U.office, () => db.query(`insert into public.kiosk_sites (profile_id, site_id) values ($1, $2)`, [KIOSK, MAPLE]));
+    const [here] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], site_id: MAPLE, date: '2036-12-15', blocks: [{ start_time: '07:00', end_time: '15:00' }] });
+    const [away] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w2], date: '2036-12-15', blocks: [{ start_time: '07:00', end_time: '15:00' }] });
+
+    await rejects(rpc(U.office, 'kiosk_board', ['2036-12-15', '2036-12-15']), /forbidden/);
+    const board = await rpc(KIOSK, 'kiosk_board', ['2036-12-15', '2036-12-15']);
+    assert.deepEqual(board.sites.map((s) => s.name), ['Maple House']);
+    assert.deepEqual(board.shifts.map((s) => s.id), [here]);
+    assert.deepEqual(board.shifts[0].clients.map((c) => c.name), ['Cara C.']);
+    assert.deepEqual(board.shifts[0].staff.map((c) => c.name), ['Wendy O.']);
+    assert.equal(board.display, 'Maple Display');
+    assert.equal((await as(db, KIOSK, () => db.query(`select 1 from public.shifts`))).rows.length, 0, 'no direct table access');
+    assert.equal((await as(db, KIOSK, () => db.query(`select 1 from public.clients`))).rows.length, 0);
+
+    await rejects(rpc(KIOSK, 'kiosk_add_note', [here, 'incident', ' ', 'Fell in the garden']), /add your name/);
+    await rejects(rpc(KIOSK, 'kiosk_add_note', [away, 'progress', 'Sam', 'Hello']), /not_found/);
+    await rpc(KIOSK, 'kiosk_add_note', [here, 'progress', 'Sam K', 'Good morning, ate breakfast']);
+    await rpc(KIOSK, 'kiosk_add_note', [here, 'incident', 'Sam K', 'Cara slipped in the garden, no injury']);
+    const ns = await rpc(KIOSK, 'kiosk_notes', [here]);
+    assert.deepEqual(ns.map((n) => [n.kind, n.author]), [['incident', 'Sam K'], ['progress', 'Sam K']]);
+    const alert = (await notesFor(U.office, here)).at(-1);
+    assert.equal(alert.type, 'kiosk_alert');
+    assert.equal(alert.title, 'Incident reported at Maple House');
+    assert.equal((await rpc(KIOSK, 'kiosk_board', ['2036-12-15', '2036-12-15'])).shifts[0].notes, 2);
+    await rejects(rpc(U.w1, 'kiosk_notes', [here]), /forbidden/);
+  });
+});

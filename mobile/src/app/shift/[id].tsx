@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, H1, Input, Label, Muted, Pill, Screen, TypeTag, colors } from '@/components/ui';
 import { DocRow } from '@/components/documents';
-import { ConfirmCard, InstructionsCard, PartsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
+import { ConfirmCard, HandBackCard, InstructionsCard, PartsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
 import { useSession } from '@/hooks/use-session';
 import { DOC_SELECT, type Doc } from '@/lib/documents';
 import { formatDay, formatTime, hoursLabel, localDate } from '@/lib/format';
@@ -30,6 +30,7 @@ type Shift = {
   shift_tasks?: Task[];
   require_client_signature?: boolean;
   require_worker_signature?: boolean;
+  allow_handback?: boolean;
   shift_attachments?: Attachment[];
   // this worker's own row: RLS only returns their own
   me?: { caregiver_id: string; confirmation: 'pending' | 'confirmed' | null; planned_start: string | null; planned_end: string | null }[];
@@ -52,7 +53,7 @@ async function currentPosition(): Promise<{ lat: number; lng: number; accuracy: 
 
 const BASE = 'id,start_time,end_time,status,is_sleepover,ratio,notes,approval_status,reject_reason,approved_at,geofence_required,cancel_reason,sites(name,address),shift_clients(clients(id,first_name,last_name,address,allergies,care_plan,emergency_contact,phone)),shift_workers(caregiver_id,clock_in_time,clock_out_time,hours_worked)';
 const EXTRA = ',bonus_amount,planned_break_minutes,break_paid,address,dropoff_address,cancelled_by,shift_types(name,colour),shift_tasks(id,label,mandatory,done_at,sort),' +
-  'require_client_signature,require_worker_signature,shift_attachments(id,name,path,mime,size_bytes),me:shift_workers(caregiver_id,confirmation,planned_start,planned_end)';
+  'require_client_signature,require_worker_signature,shift_attachments(id,name,path,mime,size_bytes),me:shift_workers(caregiver_id,confirmation,planned_start,planned_end),allow_handback';
 
 /** Asks for the newer columns first and falls back, so the app keeps working against an older database. */
 async function fetchShiftRow(id: string) {
@@ -216,6 +217,9 @@ export default function ShiftScreen() {
         </View>
 
         {pending && <ConfirmCard shiftId={shift.id} onConfirmed={() => void load()} onDeclined={() => router.back()} />}
+        {!pending && !started && !cancelled && !locked && myRow && org.handbackEnabled && shift.allow_handback !== false && new Date(shift.start_time).getTime() > focusedAt && (
+          <HandBackCard shiftId={shift.id} startTime={shift.start_time} hours={org.handbackHours ?? 48} tz={org.timezone} now={focusedAt} officePhone={org.phone} onDone={() => router.back()} />
+        )}
 
         {change && finished && (
           <Card style={{ borderLeftWidth: 4, borderLeftColor: colors.warn }}>
