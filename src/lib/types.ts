@@ -564,6 +564,8 @@ export type Organisation = {
   bankDetails?: string;
   xeroAccountCode: string;
   xeroTaxType: string;
+  /** NDIS provider registration number (the portal's Organisation ID), for bulk claims. */
+  ndisRegistrationNumber?: string;
   defaultGeofenceRequired: boolean;
   defaultGeofenceRadiusM: number;
   enforceGeofenceOnEnd: boolean;

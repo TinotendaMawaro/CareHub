@@ -14,7 +14,7 @@
     "seed-clients": "tsx src/scripts/seed-clients.ts",
     "delete-sample-clients": "tsx src/scripts/delete-sample-clients.ts",
     "seed-dummy-data": "tsx src/scripts/seed-dummy-data.ts",
-    "test:db": "node --test supabase/tests/db.test.mjs"
+    "test:db": "node --test supabase/tests/db.test.mjs supabase/tests/move.test.mjs"
   },
   "dependencies": {
     "@genkit-ai/google-genai": "^1.20.0",

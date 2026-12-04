@@ -1,4 +1,15 @@
 {
-  "regions": ["dub1"],
-  "crons": [{ "path": "/api/email/flush", "schedule": "0 21 * * *" }]
+  "regions": [
+    "dub1"
+  ],
+  "crons": [
+    {
+      "path": "/api/email/flush",
+      "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/xero/sync",
+      "schedule": "30 20 * * *"
+    }
+  ]
 }

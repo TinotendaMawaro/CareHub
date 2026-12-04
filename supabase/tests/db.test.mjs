@@ -2119,3 +2119,78 @@ describe('overlaps, office shifts, costing, bulk edit, awake time, rotations', (
     await rejects(ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2]], date: '2038-09-06', blocks: [{ start_time: '09:00', end_time: '10:00' }] }), /needs a repeating shift/);
   });
 });
+
+describe('NDIS bulk claims and the Xero connection', () => {
+  const day = '2039-02-07'; // a Monday
+  let line, inv;
+
+  before(async () => {
+    const r = await create({ client_ids: [CL[3]], worker_ids: [CG.w1], date: day, support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00', item_number: 'WD11' }] });
+    await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz, clock_out_time = $3::timestamptz where shift_id = $1`,
+      [r.shift_ids[0], `${day} 09:00+11`, `${day} 11:00+11`]);
+    await rpc(U.office, 'approve_shift', [r.shift_ids[0]]);
+    [inv] = await rpc(U.office, 'generate_invoices', [day, day, [CL[3]]]);
+    await rpc(U.office, 'set_invoice_status', [inv, 'approved']);
+    line = (await one(`select id from public.invoice_lines where invoice_id = $1`, [inv])).id;
+  });
+
+  test('only NDIA-managed plans are claimable, and problems are named before anything is sent', async () => {
+    const claimable = () => as(db, U.office, async () => (await db.query(`select * from public.ndis_claimable($1, $1)`, [day])).rows);
+    assert.equal((await claimable()).length, 0, 'no plan: nothing to claim from the NDIA');
+    await db.query(`insert into public.participant_plans (client_id, management_type, start_date, end_date, status) values ($1, 'self_managed', '2039-01-01', '2039-12-31', 'active')`, [CL[3]]);
+    assert.equal((await claimable()).length, 0, 'self-managed: the participant pays, not the NDIA');
+    await db.query(`update public.participant_plans set management_type = 'ndia' where client_id = $1`, [CL[3]]);
+    let [c] = await claimable();
+    assert.equal(c.problem, 'Add your NDIS registration number in Settings, Invoicing');
+    await rejects(db.query(`update public.organisation set ndis_registration_number = 'abc'`), /ndis_registration_check/);
+    await db.query(`update public.organisation set ndis_registration_number = '4050012345'`);
+    [c] = await claimable();
+    assert.equal(c.problem, 'No NDIS number for this participant');
+    await rejects(rpc(U.office, 'create_ndis_claim', [day, day, [line]]), /No NDIS number/);
+    await db.query(`update public.participant_plans set ndis_number = '430000001' where client_id = $1`, [CL[3]]);
+    [c] = await claimable();
+    assert.deepEqual([c.problem, c.support_number, Number(c.quantity), Number(c.unit_price), c.gst_code, c.claim_type, c.delivered.toISOString?.().slice(0, 10) ?? c.delivered],
+      [null, 'WD11', 2, 60, 'P2', '', day]);
+    await rejects(rpc(U.w1, 'ndis_claimable', [day, day]), /forbidden/);
+  });
+
+  test('a claim file is a snapshot; each line is claimed once; rejected lines can be claimed again', async () => {
+    const b = await rpc(U.office, 'create_ndis_claim', [day, day, [line]]);
+    const batch = await one(`select * from public.ndis_claim_batches where id = $1`, [b]);
+    assert.ok(batch.filename.length <= 20 && /^CH\d{12}[a-z]?\.csv$/.test(batch.filename), batch.filename);
+    assert.deepEqual([batch.line_count, Number(batch.total)], [1, 120]);
+    const l = await one(`select * from public.ndis_claim_lines where batch_id = $1`, [b]);
+    assert.deepEqual([l.registration_number, l.ndis_number, l.claim_reference.startsWith('INV-'), l.status], ['4050012345', '430000001', true, 'submitted']);
+    await rejects(rpc(U.office, 'create_ndis_claim', [day, day, [line]]), /already claimed/);
+    await rejects(as(db, U.office, () => db.query(`update public.ndis_claim_lines set status = 'paid'`)), /permission denied/);
+    // rejected, fixed, claimed again under a new reference
+    await rejects(rpc(U.office, 'set_ndis_claim_status', [[l.id], 'rejected', '']), /reason/);
+    await rpc(U.office, 'set_ndis_claim_status', [[l.id], 'rejected', 'Plan not found on that date']);
+    const b2 = await rpc(U.office, 'create_ndis_claim', [day, day, [line]]);
+    const l2 = await one(`select * from public.ndis_claim_lines where batch_id = $1`, [b2]);
+    assert.ok(l2.claim_reference.endsWith('R'));
+    assert.notEqual((await one(`select filename from public.ndis_claim_batches where id = $1`, [b2])).filename, batch.filename);
+    await rejects(rpc(U.office, 'set_ndis_claim_status', [[l.id], 'submitted']), /claimed again/);
+    // paid in full: the invoice is paid
+    await rpc(U.office, 'set_ndis_claim_status', [[l2.id], 'paid']);
+    assert.equal((await one(`select status from public.invoices where id = $1`, [inv])).status, 'paid');
+  });
+
+  test('Xero: tokens are server-only, the office sees status, invoices in Xero are voided there', async () => {
+    await rejects(as(db, U.admin, () => db.query(`select * from public.xero_connection`)), /permission denied/);
+    const st = await rpc(U.office, 'xero_status');
+    assert.equal(st.connected, false);
+    await rejects(rpc(U.w1, 'xero_status'), /forbidden/);
+    await rejects(rpc(U.admin, 'xero_record', [[{ id: inv }]]), /permission denied/);
+    // an approved invoice that was sent to Xero
+    const [inv2] = await q(`insert into public.invoices (number, client_id, period_start, period_end, due_date, status, xero_invoice_id)
+      values ('INV-X1', $1, $2, $2, $2, 'approved', 'xero-abc') returning id`, [CL[3], day]);
+    await rejects(rpc(U.office, 'void_invoice', [inv2.id, 'mistake']), /Void it in Xero/);
+    await db.exec('set role service_role');
+    try {
+      await db.query(`select public.xero_record($1::jsonb)`, [JSON.stringify([{ id: inv2.id, status: 'void' }])]);
+    } finally { await db.exec('reset role'); }
+    const after = await one(`select status, void_reason, xero_synced_at is not null synced from public.invoices where id = $1`, [inv2.id]);
+    assert.deepEqual({ ...after }, { status: 'void', void_reason: 'Voided in Xero', synced: true });
+  });
+});

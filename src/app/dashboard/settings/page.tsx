@@ -11,6 +11,7 @@ import { TeamsCard } from "@/components/settings/teams-card";
 import { CategoriesCard } from "@/components/settings/categories-card";
 import { DraftRosteringCard } from "@/components/settings/draft-rostering-card";
 import { FleetCard } from "@/components/settings/fleet-card";
+import { XeroCard } from "@/components/settings/xero-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -55,6 +56,14 @@ function SettingsInner() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (!dirty) setDraft(org); }, [org, dirty]);
+  // back from Xero sign-in
+  const xeroResult = params.get("xero");
+  useEffect(() => {
+    if (!xeroResult) return;
+    toast(xeroResult === "connected" ? { title: "Xero connected", description: "Approved invoices can now be sent to Xero." }
+      : { title: "Xero wasn't connected", description: params.get("message") ?? undefined, variant: "destructive" });
+    router.replace(`${pathname}?tab=invoicing`, { scroll: false });
+  }, [xeroResult]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = <K extends keyof Organisation>(k: K, v: Organisation[K]) => { setDraft((d) => ({ ...d, [k]: v })); setDirty(true); };
 
   async function persist() {
@@ -327,6 +336,20 @@ function SettingsInner() {
         </TabsContent>
 
         <TabsContent value="invoicing">
+          <XeroCard isAdmin={isAdmin} tz={draft.timezone} />
+          <Card className="mb-4" id="ndis-claims">
+            <CardHeader>
+              <CardTitle>NDIS claims</CardTitle>
+              <CardDescription>For participants whose plan is managed by the NDIA, CareHub builds the bulk payment request file you upload in the my NDIS provider portal (Invoices, NDIS claims).</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <div><Label htmlFor="ndis-reg">NDIS registration number</Label>
+                <Input id="ndis-reg" inputMode="numeric" disabled={ro} placeholder="e.g. 4050012345" value={draft.ndisRegistrationNumber ?? ""}
+                  onChange={(e) => set("ndisRegistrationNumber", e.target.value.replace(/D/g, "").slice(0, 12))} />
+                <p className="mt-1 text-xs text-muted-foreground">Shown in the provider portal as your Organisation ID. Numbers only.</p></div>
+              <p className="self-end text-xs text-muted-foreground">Plan-managed and self-managed participants are invoiced as usual. Set each participant&apos;s plan management on their NDIS plan.</p>
+            </CardContent>
+          </Card>
           <Card className="mb-4" id="costing">
             <CardHeader>
               <CardTitle>Shift costing</CardTitle>
