@@ -56,7 +56,10 @@ export type Caregiver = {
 export type Shift = {
   id: string;
   shiftId: string; // auto-generated
+  /** Empty for office shifts, which have no client. */
   clientId: string;
+  /** client: care for a client. office: internal work (training, admin), never billed, clocked automatically. */
+  kind?: 'client' | 'office';
   caregiverId: string | null;
   serviceType: 'aged_care' | 'ndis' | 'intercompany' | 'other';
   date: string;
@@ -424,6 +427,13 @@ export type PayrollSettings = {
   overtimeCode?: string | null;
   /** Paid back per km for trips in a person's own car. */
   kmRate: number;
+  /** Superannuation added to wages in shift costing. */
+  superPercent: number;
+  /** Overtime estimate on costings: hours past these in a day or week; the first otFirstHours at 1.5x, then 2x. */
+  estimateOvertime: boolean;
+  dailyOtHours: number;
+  weeklyOtHours: number;
+  otFirstHours: number;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -592,7 +602,18 @@ export type Organisation = {
   tripOdometerRequired: boolean;
   /** Clock staff over between connected sleepover shifts at the rostered changeover. */
   autoClockSleepover: boolean;
+  /** Staff can be double-booked on purpose; overlaps are still marked everywhere. */
+  allowStaffOverlap: boolean;
+  /** Office shifts (no client) can be created. */
+  officeShifts: boolean;
+  /** Margin % below which a shift is low margin, and below which it is loss-making. */
+  lowMarginPct: number;
+  lossMarginPct: number;
+  /** What managers and office users see of shift costing. Admins always see full figures. */
+  costingAccess: { manager: CostingAccess; office: CostingAccess };
 };
+
+export type CostingAccess = "full" | "indicator" | "none";
 
 export type EmailNotice = "requests" | "cancellations" | "shifts";
 

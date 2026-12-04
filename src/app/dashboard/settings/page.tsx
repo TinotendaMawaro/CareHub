@@ -204,6 +204,22 @@ function SettingsInner() {
             </CardContent>
           </Card>
           <DraftRosteringCard readOnly={ro} />
+          <Card className="mt-4" id="double-bookings">
+            <CardHeader>
+              <CardTitle>Double bookings and office shifts</CardTitle>
+              <CardDescription>Some work runs side by side, like answering the on-call phone during a shift. Choose whether the roster allows it, and whether you roster internal office work.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox disabled={ro} checked={draft.allowStaffOverlap} onCheckedChange={(v) => set("allowStaffOverlap", !!v)} />
+                <span><b>Allow staff on shifts that overlap.</b><br /><span className="text-muted-foreground">Off: a person can't be booked twice at once. On: it saves, and the roster marks every double booking so nothing slips through. Either way, bulk edits ask before double-booking anyone.</span></span>
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox disabled={ro} checked={draft.officeShifts} onCheckedChange={(v) => set("officeShifts", !!v)} />
+                <span><b>Roster office shifts.</b><br /><span className="text-muted-foreground">Training, admin and meetings with no client. Never billed, paid like any shift, and staff are clocked in and out automatically at the rostered times. They can never overlap client work.</span></span>
+              </label>
+            </CardContent>
+          </Card>
           <Card className="mt-4" id="hand-backs">
             <CardHeader>
               <CardTitle>Handing back shifts</CardTitle>
@@ -311,6 +327,29 @@ function SettingsInner() {
         </TabsContent>
 
         <TabsContent value="invoicing">
+          <Card className="mb-4" id="costing">
+            <CardHeader>
+              <CardTitle>Shift costing</CardTitle>
+              <CardDescription>The roster&apos;s Costing view shows what each shift earns against what it costs (pay, super, allowances, travel and an overtime estimate). Set what counts as a thin margin and who sees the dollars.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <div><Label htmlFor="low-margin">Low margin below (% of revenue)</Label>
+                <Input id="low-margin" type="number" min={-100} max={100} step={1} disabled={ro} value={draft.lowMarginPct} onChange={(e) => set("lowMarginPct", Math.max(-100, Math.min(100, Number(e.target.value) || 0)))} /></div>
+              <div><Label htmlFor="loss-margin">Loss below (% of revenue)</Label>
+                <Input id="loss-margin" type="number" min={-100} max={100} step={1} disabled={ro} value={draft.lossMarginPct} onChange={(e) => set("lossMarginPct", Math.max(-100, Math.min(100, Number(e.target.value) || 0)))} />
+                {draft.lossMarginPct > draft.lowMarginPct && <p className="mt-1 text-xs text-destructive">The loss line must be at or below the low-margin line.</p>}</div>
+              {(["manager", "office"] as const).map((role) => (
+                <div key={role}><Label htmlFor={`cost-${role}`}>{role === "manager" ? "Managers see" : "Office staff see"}</Label>
+                  <select id={`cost-${role}`} disabled={ro} value={draft.costingAccess[role]} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onChange={(e) => set("costingAccess", { ...draft.costingAccess, [role]: e.target.value as "full" | "indicator" | "none" })}>
+                    <option value="full">Dollars: revenue, cost and margin</option>
+                    <option value="indicator">Colour only: profitable, low or loss</option>
+                    <option value="none">Nothing</option>
+                  </select></div>
+              ))}
+              <p className="text-xs text-muted-foreground sm:col-span-2">Administrators always see the full figures. Staff never see costing.</p>
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader><CardTitle>Invoices</CardTitle><CardDescription>NDIS supports are usually GST-free, so GST defaults to 0%.</CardDescription></CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -348,6 +387,23 @@ function SettingsInner() {
                 <p className="mt-1 text-xs text-muted-foreground">For your payroll system.</p></div>
               <div><Label>Own car, paid back per km ($)</Label><Input type="number" min={0} max={5} step={0.01} disabled={ro} defaultValue={payroll?.kmRate} key={`k${payroll?.kmRate}`} onBlur={(e) => void savePayroll({ kmRate: Math.min(5, Math.max(0, Number(e.target.value) || 0)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} />
                 <p className="mt-1 text-xs text-muted-foreground">New trips use the new rate; trips already logged keep theirs.</p></div>
+            </CardContent>
+          </Card>
+          <Card className="mt-4" id="costing-estimates">
+            <CardHeader>
+              <CardTitle>Costing estimates</CardTitle>
+              <CardDescription>Used by shift costing to forecast the real cost of a roster before anyone is paid. Pay itself still follows the shift&apos;s Overtime tag.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-4">
+              <div><Label htmlFor="super-pct">Super on pay (%)</Label><Input id="super-pct" type="number" min={0} max={30} step={0.5} disabled={ro} defaultValue={payroll?.superPercent} key={`s${payroll?.superPercent}`} onBlur={(e) => void savePayroll({ superPercent: Math.min(30, Math.max(0, Number(e.target.value) || 0)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
+              <label className="flex items-start gap-2 text-sm sm:col-span-3 sm:self-end">
+                <Checkbox disabled={ro} checked={payroll?.estimateOvertime ?? true} onCheckedChange={(v) => void savePayroll({ estimateOvertime: !!v }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} />
+                <span><b>Estimate overtime.</b><br /><span className="text-muted-foreground">Flags shifts that push someone past a daily or weekly limit and costs the extra hours at time and a half, then double time. The higher of the two counts, never both.</span></span>
+              </label>
+              <div><Label htmlFor="ot-daily">Daily limit (hours)</Label><Input id="ot-daily" type="number" min={1} max={24} step={0.5} disabled={ro || payroll?.estimateOvertime === false} defaultValue={payroll?.dailyOtHours} key={`d${payroll?.dailyOtHours}`} onBlur={(e) => void savePayroll({ dailyOtHours: Math.min(24, Math.max(1, Number(e.target.value) || 10)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
+              <div><Label htmlFor="ot-weekly">Weekly limit (hours)</Label><Input id="ot-weekly" type="number" min={1} max={168} step={0.5} disabled={ro || payroll?.estimateOvertime === false} defaultValue={payroll?.weeklyOtHours} key={`w${payroll?.weeklyOtHours}`} onBlur={(e) => void savePayroll({ weeklyOtHours: Math.min(168, Math.max(1, Number(e.target.value) || 38)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
+              <div><Label htmlFor="ot-first">At time and a half for (hours)</Label><Input id="ot-first" type="number" min={0} max={24} step={0.5} disabled={ro || payroll?.estimateOvertime === false} defaultValue={payroll?.otFirstHours} key={`f${payroll?.otFirstHours}`} onBlur={(e) => void savePayroll({ otFirstHours: Math.min(24, Math.max(0, Number(e.target.value) || 0)) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
+              <p className="self-end text-xs text-muted-foreground">Then double time. Check these against your award.</p>
             </CardContent>
           </Card>
         </TabsContent>

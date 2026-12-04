@@ -1980,3 +1980,142 @@ describe('activity log, shift templates, sleepover auto clock-over', () => {
     }
   });
 });
+
+describe('overlaps, office shifts, costing, bulk edit, awake time, rotations', () => {
+  const ids = async (p) => (await rpc(U.office, 'create_shifts', [{ support_family: 'community', ...p }])).shift_ids;
+  const workersOf = async (shiftIds) => (await q(`select s.date::text d, coalesce(string_agg(c.name, ',' order by c.name), '') w
+      from public.shifts s left join public.shift_workers sw on sw.shift_id = s.id left join public.caregivers c on c.id = sw.caregiver_id
+     where s.id = any ($1) group by s.id, s.date order by s.date`, [shiftIds])).map((r) => r.w);
+
+  test('double booking is blocked by default, allowed by the setting, and always listed', async () => {
+    const [a] = await ids({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2038-03-01', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(ids({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2038-03-01', blocks: [{ start_time: '10:00', end_time: '12:00' }] }), /worker_clash/);
+    await db.query(`update public.organisation set allow_staff_overlap = true`);
+    try {
+      const [b] = await ids({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2038-03-01', blocks: [{ start_time: '10:00', end_time: '12:00' }] });
+      const list = await as(db, U.office, async () => (await db.query(`select * from public.shift_overlaps('2038-03-01', '2038-03-01')`)).rows);
+      assert.deepEqual(list.map((r) => [r.shift_id === a ? 'a' : 'b', r.other_id === a ? 'a' : 'b', r.other_label]).sort(),
+        [['a', 'b', 'Dev Client'], ['b', 'a', 'Cara Client']]);
+      await rejects(as(db, U.w1, () => db.query(`select * from public.shift_overlaps('2038-03-01', '2038-03-01')`)), /forbidden/);
+      // suggestions still skip someone who is already booked
+      const sugg = await as(db, U.office, async () => (await db.query(`select caregiver_id from public.suggest_staff_for($1::timestamptz, $2::timestamptz)`,
+        ['2038-03-01T10:30:00+11:00', '2038-03-01T11:30:00+11:00'])).rows.map((r) => r.caregiver_id));
+      assert.equal(sugg.includes(CG.w1), false);
+    } finally {
+      await db.query(`update public.organisation set allow_staff_overlap = false`);
+    }
+  });
+
+  test('office shifts: no client, never billed, never overlap client work, clock themselves', async () => {
+    const [o] = await ids({ kind: 'office', support_family: null, worker_ids: [CG.w2], date: '2038-03-08', blocks: [{ start_time: '13:00', end_time: '15:00' }], notes: 'Training' });
+    const row = await one(`select kind, client_id, billing, (select count(*)::int from public.shift_clients where shift_id = $1) c,
+      (select count(*)::int from public.shift_segments where shift_id = $1) g from public.shifts where id = $1`, [o]);
+    assert.deepEqual({ ...row }, { kind: 'office', client_id: null, billing: 'standard', c: 0, g: 0 });
+    await rejects(ids({ kind: 'office', client_ids: [CL[0]], worker_ids: [CG.w2], date: '2038-03-08', blocks: [{ start_time: '16:00', end_time: '17:00' }] }), /office shifts have no client/);
+    await rejects(ids({ kind: 'office', worker_ids: [], date: '2038-03-08', blocks: [{ start_time: '16:00', end_time: '17:00' }] }), /choose who works/);
+    await rejects(rpc(U.office, 'add_shift_client', [o, CL[0], 'this']), /office shifts have no client/);
+    await rejects(db.query(`update public.shifts set kind = 'client', client_id = $2 where id = $1`, [o, CL[0]]), /can't switch/);
+    // office work can't overlap published client work, even with double booking allowed
+    await db.query(`update public.organisation set allow_staff_overlap = true`);
+    try {
+      await rejects(ids({ client_ids: [CL[0]], worker_ids: [CG.w2], date: '2038-03-08', blocks: [{ start_time: '14:00', end_time: '16:00' }] }), /office_clash/);
+    } finally {
+      await db.query(`update public.organisation set allow_staff_overlap = false`);
+    }
+    // staff can't clock it by hand; the clock stamps the rostered times
+    await rejects(rpc(U.w2, 'start_shift', [o, SYD.lat, SYD.lng]), /office_shift/);
+    await db.query(`update public.shifts set start_time = now() - interval '30 days 3 hours', end_time = now() - interval '30 days 1 hour' where id = $1`, [o]);
+    assert.ok((await rpc(U.office, 'run_shift_clock')).office >= 1);
+    const w = await one(`select w.clock_in_time = s.start_time ins, w.clock_out_time = s.end_time outs, w.auto_clock_in ai, w.auto_clock_out ao,
+      w.hours_worked::float h, s.status from public.shift_workers w join public.shifts s on s.id = w.shift_id where s.id = $1`, [o]);
+    assert.deepEqual({ ...w }, { ins: true, outs: true, ai: true, ao: true, h: 2, status: 'Completed' });
+    // moving it moves the automatic times too
+    await db.query(`update public.shifts set end_time = now() - interval '30 days 30 minutes' where id = $1`, [o]);
+    assert.equal((await one(`select hours_worked::float h from public.shift_workers where shift_id = $1`, [o])).h, 2.5);
+  });
+
+  test('costing: live margin per shift, overtime estimate, and dollars only for those allowed', async () => {
+    const day = '2038-04-05';
+    const [a] = await ids({ client_ids: [CL[0]], worker_ids: [CG.w3], date: day, blocks: [{ start_time: '09:00', end_time: '15:00', item_number: 'WD11' }] });
+    const [b] = await ids({ client_ids: [CL[1]], worker_ids: [CG.w3], date: day, blocks: [{ start_time: '15:00', end_time: '21:00' }] });
+    const [open] = await ids({ client_ids: [CL[2]], worker_ids: [], required_workers: 1, date: day, blocks: [{ start_time: '09:00', end_time: '10:00', item_number: 'WD11' }] });
+    const full = await rpc(U.admin, 'roster_costing', [day, day]);
+    assert.equal(full.access, 'full');
+    const byId = Object.fromEntries(full.shifts.map((s) => [s.id, s]));
+    assert.deepEqual([byId[a].revenue, byId[a].cost, byId[a].margin, byId[a].margin_pct, byId[a].state], [360, 268.8, 91.2, 25.3, 'profitable']);
+    assert.deepEqual([byId[b].workers[0].ot15_hours, byId[b].workers[0].ot2_hours, byId[b].overtime], [2, 0, true], 'hours past 10 in a day are overtime');
+    assert.deepEqual([byId[open].state, byId[open].reason], ['not_costed', 'No staff selected']);
+    // office users see the profit colour only, staff see nothing
+    const ind = await rpc(U.office, 'roster_costing', [day, day]);
+    assert.equal(ind.access, 'indicator');
+    assert.deepEqual(Object.keys(ind.shifts.find((s) => s.id === a)).sort(), ['id', 'overtime', 'reason', 'state']);
+    await rejects(rpc(U.w1, 'roster_costing', [day, day]), /forbidden/);
+    // thresholds come from settings
+    await db.query(`update public.organisation set low_margin_pct = 30`);
+    try {
+      assert.equal((await rpc(U.admin, 'roster_costing', [day, day, [a]])).shifts[0].state, 'low');
+    } finally {
+      await db.query(`update public.organisation set low_margin_pct = 15`);
+    }
+    const one1 = (await rpc(U.admin, 'roster_costing', [day, day, [a]])).shifts[0];
+    assert.equal(one1.lines.length, 1, 'one shift asked for: its priced lines come back');
+  });
+
+  test('bulk edit: preview changes nothing, blocked shifts are skipped with a reason, conflicts need a yes', async () => {
+    const list = [];
+    for (const d of ['2038-05-03', '2038-05-04', '2038-05-05']) list.push(...await ids({ client_ids: [CL[0]], worker_ids: [CG.w1], date: d, blocks: [{ start_time: '09:00', end_time: '11:00' }] }));
+    await db.query(`update public.shifts set approved_at = now(), approval_status = 'approved' where id = $1`, [list[2]]);
+    const changes = { staff: { mode: 'replace', ids: [CG.w2] }, time: { start: '10:00', end: '12:00' } };
+    const pre = await rpc(U.office, 'bulk_edit_shifts', [list, changes, false]);
+    assert.deepEqual([pre.ok, pre.skipped, pre.clients], [2, 1, 1]);
+    assert.equal(pre.rows.find((r) => r.id === list[2]).blocked, 'Approved: remove the approval first');
+    assert.deepEqual(await workersOf(list), ['Wendy One', 'Wendy One', 'Wendy One'], 'a preview changes nothing');
+    const done = await rpc(U.office, 'bulk_edit_shifts', [list, changes, true, false, true]);
+    assert.equal(done.ok, 2);
+    assert.deepEqual(await workersOf(list), ['Walt Two', 'Walt Two', 'Wendy One']);
+    assert.equal((await one(`select ${local('start_time', 'HH24:MI')} t from public.shifts where id = $1`, [list[0]])).t, '10:00');
+    assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = any ($1) and action = 'bulk_edited'`, [list])).n, 2);
+    assert.ok((await one(`select count(*)::int n from public.notifications where user_id = $1 and title = 'Your roster changed'`, [U.w2])).n >= 1);
+
+    // a double booking needs an explicit yes, and then the shift is marked as allowed to overlap
+    await ids({ client_ids: [CL[1]], worker_ids: [CG.w3], date: '2038-05-03', blocks: [{ start_time: '11:00', end_time: '13:00' }] });
+    const swap = { staff: { mode: 'add', ids: [CG.w3] } };
+    const p2 = await rpc(U.office, 'bulk_edit_shifts', [[list[0]], swap, false]);
+    assert.match(p2.rows[0].error, /Double booking/);
+    assert.equal(p2.rows[0].conflicts[0].kind, 'overlap');
+    const d2 = await rpc(U.office, 'bulk_edit_shifts', [[list[0]], swap, true, true]);
+    assert.equal(d2.ok, 1);
+    assert.equal((await one(`select allow_overlap from public.shifts where id = $1`, [list[0]])).allow_overlap, true);
+    await rejects(rpc(U.w1, 'bulk_edit_shifts', [[list[0]], swap, false]), /forbidden|office/);
+  });
+
+  test('awake time on a sleepover: staff log it, the office approves, it is paid and can be billed', async () => {
+    const [s] = await ids({ client_ids: [CL[2]], worker_ids: [CG.w2], date: '2038-06-07', blocks: [{ start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' }] });
+    const at = (t) => `2038-06-08T${t}:00+10:00`;
+    const id = await rpc(U.w2, 'log_awake', [s, at('02:00'), at('03:30'), 'Client unsettled']);
+    await rejects(rpc(U.w1, 'log_awake', [s, at('04:00'), at('04:30'), null]), /not_assigned/);
+    await rejects(rpc(U.w2, 'log_awake', [s, at('03:00'), at('04:00'), null]), /overlaps/);
+    await rejects(rpc(U.w2, 'log_awake', [s, at('06:30'), at('07:00'), null]), /within the sleepover/);
+    assert.equal((await one(`select status from public.shift_awake where id = $1`, [id])).status, 'pending');
+    assert.equal(Number(await rpc(U.office, 'compute_worker_pay', [s, CG.w2, 8])), 150, 'pending time is not paid');
+    await rpc(U.office, 'decide_awake', [id, true, null, 'WN11']);
+    assert.equal(Number(await rpc(U.office, 'compute_worker_pay', [s, CG.w2, 8])), 150 + 1.5 * 46, 'paid at the night rate on top of the sleepover');
+    const ch = await one(`select quantity::float q, description from public.shift_charges where shift_id = $1`, [s]);
+    assert.deepEqual({ ...ch }, { q: 1.5, description: 'Awake support 02:00-03:30' });
+    const id2 = await rpc(U.w2, 'log_awake', [s, at('04:00'), at('04:15'), null]);
+    await rpc(U.w2, 'remove_awake', [id2]);
+    await rejects(rpc(U.w2, 'remove_awake', [id]), /forbidden/);
+    const seen = await as(db, U.w3, async () => (await db.query(`select * from public.shift_awake where shift_id = $1`, [s])).rows);
+    assert.equal(seen.length, 0, 'other staff cannot see it');
+  });
+
+  test('rotation: a repeating shift alternates staff week by week, a turn can be left unassigned', async () => {
+    const two = await ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2]], date: '2038-07-05',
+      repeat: { freq: 'weekly', interval: 1, weekdays: [1], until: '2038-07-26' }, blocks: [{ start_time: '09:00', end_time: '10:00' }] });
+    assert.deepEqual(await workersOf(two), ['Wendy One', 'Walt Two', 'Wendy One', 'Walt Two']);
+    const three = await ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2], []], date: '2038-08-02',
+      repeat: { freq: 'weekly', interval: 1, weekdays: [1, 3], until: '2038-08-18' }, blocks: [{ start_time: '09:00', end_time: '10:00' }] });
+    assert.deepEqual(await workersOf(three), ['Wendy One', 'Wendy One', 'Walt Two', 'Walt Two', '', '']);
+    await rejects(ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2]], date: '2038-09-06', blocks: [{ start_time: '09:00', end_time: '10:00' }] }), /needs a repeating shift/);
+  });
+});

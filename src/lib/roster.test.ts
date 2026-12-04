@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  EMPTY_FILTERS, attentionReasons, filterCount, hhmm, layoutLanes, matchesFilters, rangeDays, rangeTitle, snapMinutes, staffShort, stepAnchor,
+  EMPTY_FILTERS, attentionReasons, clientsOf, filterCount, hhmm, layoutLanes, matchesFilters, rangeDays, rangeTitle, snapMinutes, staffShort, stepAnchor,
 } from "./roster";
 import type { Shift } from "./types";
 
@@ -78,4 +78,16 @@ test("time helpers", () => {
   assert.equal(snapMinutes(68, 15), 75);
   assert.equal(hhmm(1500), "01:00");
   assert.equal(hhmm(545), "09:05");
+});
+
+test("office shifts have no client; overlap, cost and kind filters", () => {
+  const office = shift({ id: "o", kind: "office", clientId: "", clientIds: [] });
+  assert.deepEqual(clientsOf(office), []);
+  const f = { ...EMPTY_FILTERS, overlap: "only" as const };
+  assert.equal(matchesFilters(office, f, () => "", {}, { overlapping: new Set(["o"]) }), true);
+  assert.equal(matchesFilters(office, { ...EMPTY_FILTERS, overlap: "hide" }, () => "", {}, { overlapping: new Set(["o"]) }), false);
+  assert.equal(matchesFilters(office, { ...EMPTY_FILTERS, kind: "client" }, () => ""), false);
+  assert.equal(matchesFilters(office, { ...EMPTY_FILTERS, cost: ["loss"] }, () => "", {}, { costState: () => "loss" }), true);
+  assert.equal(matchesFilters(office, { ...EMPTY_FILTERS, cost: ["loss"] }, () => "", {}, { costState: () => "profitable" }), false);
+  assert.equal(filterCount({ ...EMPTY_FILTERS, overlap: "only", cost: ["low", "loss"], kind: "office" }), 4);
 });

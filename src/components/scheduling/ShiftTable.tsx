@@ -5,6 +5,8 @@ import { useMemo, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { format, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isWithinInterval, parse, getDay, parseISO } from "date-fns";
 import {
+  Blend,
+  BriefcaseBusiness,
   Calendar as CalendarIcon,
   Search,
   ChevronLeft,
@@ -98,6 +100,7 @@ import { supabase } from "@/lib/supabase/client";
 import type { Shift } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { shiftRpc } from "@/lib/shift-rpc";
 import { findClashes, findWorkerSuggestions, publishShift, sendSmsToWorker, type WorkerSuggestion } from "@/lib/shiftApi";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { downloadCsv } from "@/lib/csv";
@@ -514,6 +517,21 @@ export default function ShiftTable({
     setSelectedIds(new Set());
   }, [globalQuery, dateFrom, dateTo, pageSize, when, clientQ, workerQ, sortAsc, typeFilter, track]);
   const extrasFor = useShiftExtras(React.useMemo(() => pageData.map((s) => s.id), [pageData]));
+  // Double bookings on the visible page (the roster shows the same marker).
+  const [doubled, setDoubled] = useState<Set<string>>(new Set());
+  const pageRange = React.useMemo(() => {
+    const ds = pageData.map((s) => s.date).filter(Boolean).sort();
+    return ds.length ? `${ds[0]}|${ds[ds.length - 1]}` : "";
+  }, [pageData]);
+  React.useEffect(() => {
+    if (!pageRange) return;
+    const [from, to] = pageRange.split("|");
+    // the server looks at most 62 days at a time; a wider page just goes without the marker
+    if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 62) return;
+    let live = true;
+    shiftRpc.overlaps(from, to).then((r) => live && setDoubled(new Set((r ?? []).map((o) => o.shift_id)))).catch(() => live && setDoubled(new Set()));
+    return () => { live = false; };
+  }, [pageRange, shifts]);
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -752,7 +770,13 @@ export default function ShiftTable({
           </span>
         );
       case "participant":
-        return <span className="truncate block max-w-[160px]" title={shift.clientName}>{shift.clientName ?? "—"}</span>;
+        return (
+          <span className="flex max-w-[180px] items-center gap-1">
+            {shift.kind === "office" && <BriefcaseBusiness className="h-3.5 w-3.5 shrink-0 text-sky-700" aria-label="Office shift" />}
+            <span className="truncate" title={shift.clientName}>{shift.clientName ?? "—"}</span>
+            {doubled.has(shift.id) && <Blend className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-label="Double-booked"><title>Someone on this shift is booked elsewhere at the same time</title></Blend>}
+          </span>
+        );
       case "supportWorker":
         const canAssign = !isLocked(shift);
         return (

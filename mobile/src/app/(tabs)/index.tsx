@@ -139,7 +139,7 @@ export default function MyShifts() {
                 </Text>
                 {'open' in section ? <Pill text="Unassigned" tone="brand" /> : changeAsked.has(s.id) && !mine?.clock_in_time ? <Pill text="Change requested" tone="warn" /> : statusPill(s, mine)}
               </View>
-              <Text style={{ color: colors.text }} numberOfLines={2}>{clientNames(s) || 'Client'}</Text>
+              <Text style={{ color: colors.text }} numberOfLines={2}>{s.shift_clients.length ? clientNames(s) || 'Client' : 'Office shift'}</Text>
               <Muted>
                 {s.sites?.name ? `${s.sites.name} | ` : ''}{hoursLabel(s.start_time, s.end_time)}{s.is_sleepover ? ' | Sleepover' : ''}{s.shift_clients.length > 1 ? ` | ${s.shift_clients.length} clients` : ''}
               </Muted>

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
+  Ban, BriefcaseBusiness, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
   FilePen, HeartHandshake, Hourglass, Megaphone, MonitorSmartphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -20,6 +20,8 @@ import { ProgressNote, ShiftAttachments, ShiftCharges, ShiftSignatures, ShiftTri
 import { ShiftSplits } from "@/components/shifts/shift-splits";
 import { AdvertiseDialog, AdvertsPanel } from "@/components/shifts/advertise";
 import { PendingRequestBanner } from "@/components/shifts/shift-requests";
+import { AwakePanel, OverlapNote } from "@/components/shifts/shift-insights";
+import { FinancialsPanel } from "@/components/scheduling/costing-ui";
 import { useToast } from "@/hooks/use-toast";
 import { useCatalog } from "@/hooks/use-catalog";
 import { useClients } from "@/hooks/use-clients";
@@ -212,10 +214,10 @@ export default function ShiftDetailSheet({
   const approved = !!shift?.approved_at;
   const cancelled = shift?.status === "Cancelled";
   const started = (shift?.shift_workers ?? []).some((w: any) => w.clock_in_time);
+  const office = shift?.kind === "office";
   const editable = shift && !approved && !started && !shift.deleted && !["Cancelled", "Completed"].includes(shift.status);
   const setupEditable = shift && !approved && !shift.deleted && !cancelled;
   const inSeries = !!shift?.series_id;
-  const revenue = useMemo(() => (shift?.shift_segments ?? []).reduce((a: number, s: any) => a + Number(s.bill_amount), 0), [shift]);
   const workerIds = (shift?.shift_workers ?? []).map((w: any) => w.caregiver_id);
   const needsStaff = !!shift && workerIds.length < Number(shift.required_workers ?? 1);
   const clientIds = (shift?.shift_clients ?? []).map((c: any) => c.client_id);
@@ -224,13 +226,6 @@ export default function ShiftDetailSheet({
   const tasksDone = tasks.filter((t: any) => t.done_at).length;
   const firstClient = shift?.shift_clients?.[0]?.clients;
   const addressHint = shift?.sites?.address || firstClient?.address || "";
-
-  const staffCost = (shift?.shift_workers ?? []).reduce(
-    (a: number, w: any) => a + (approved ? Number(w.pay_amount ?? 0) : payEstimate[w.caregiver_id] ?? 0), 0,
-  ) + Number(shift?.bonus_amount ?? 0) * Math.max(1, workerIds.length);
-  const billable = cancelled && shift?.cancelled_by === "provider" ? 0 : revenue + (cancelled ? 0 : chargesTotal);
-  const payable = cancelled && shift?.cancelled_by === "provider" ? 0 : staffCost;
-  const margin = billable - payable;
 
   /** Shifts the "apply to" choice covers, for changes made outside the reschedule/split RPCs. */
   async function idsInScope(): Promise<string[]> {
@@ -291,6 +286,7 @@ export default function ShiftDetailSheet({
                       {type.name}
                     </span>
                   )}
+                  {office && <Badge variant="outline" className="gap-1 border-sky-300 text-sky-800 dark:text-sky-200"><BriefcaseBusiness className="h-3 w-3" />Office shift</Badge>}
                   <Badge variant="secondary">{shift.status}</Badge>
                   {approved && <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100" variant="secondary">Approved</Badge>}
                   {shift.approval_status === "rejected" && <Badge variant="destructive">Sent back</Badge>}
@@ -299,8 +295,8 @@ export default function ShiftDetailSheet({
                 </div>
                 <SheetTitle className="text-lg">{formatWhen(shift.start_time, tz)} - {formatTime(shift.end_time, tz)}</SheetTitle>
                 <SheetDescription>
-                  {shift.sites?.name ? `${shift.sites.name} | ` : ""}Ratio {shift.ratio}
-                  {shift.item_number ? ` | Cost code ${shift.item_number}` : shift.support_family ? ` | Family ${shift.support_family}` : ""}
+                  {office ? `${shift.sites?.name ? `${shift.sites.name} | ` : ""}Internal work. Not billed; staff are clocked in and out at the rostered times.` : <>{shift.sites?.name ? `${shift.sites.name} | ` : ""}Ratio {shift.ratio}
+                  {shift.item_number ? ` | Cost code ${shift.item_number}` : shift.support_family ? ` | Family ${shift.support_family}` : ""}</>}
                 </SheetDescription>
                 <div className="flex flex-wrap gap-2 pt-1">
                   {editable && needsStaff && (
@@ -348,7 +344,7 @@ export default function ShiftDetailSheet({
                 </div>
               )}
 
-              {(shift.billing ?? "standard") === "standard" && !billingOpen ? (editable && !started && !cancelled && (
+              {office ? null : (shift.billing ?? "standard") === "standard" && !billingOpen ? (editable && !started && !cancelled && (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Receipt className="h-3.5 w-3.5" />Worked and billed.
                   <button type="button" className="font-medium text-primary hover:underline" onClick={() => setBillingOpen(true)}>Change</button>
                   <span className="hidden sm:inline">(care cover or billing only, for shared living and respite)</span></p>
@@ -402,6 +398,10 @@ export default function ShiftDetailSheet({
               {shift.pricing_warning && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">Pricing: {shift.pricing_warning}</p>}
               {shift.reject_reason && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">Sent back: {shift.reject_reason}</p>}
               <PendingRequestBanner shiftId={shift.id} tz={tz} onDecided={() => { void load(); onChanged?.(); }} />
+              {!cancelled && workerIds.length > 0 && (
+                <OverlapNote shiftId={shift.id} start={shift.start_time} tz={tz} version={`${shift.start_time}|${shift.end_time}|${workerIds.join()}`}
+                  people={caregivers.map((c) => ({ id: c.id, name: c.name }))} />
+              )}
 
               <Tabs value={tab} onValueChange={setTab}>
                 <TabsList className="w-full">
@@ -444,7 +444,7 @@ export default function ShiftDetailSheet({
                     </section>
                   )}
 
-                  <section className="space-y-2">
+                  {!office && <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Clients</h3>
                     {(shift.shift_clients ?? []).map((c: any) => (
                       <div key={c.client_id} className="flex items-center justify-between text-sm">
@@ -463,7 +463,7 @@ export default function ShiftDetailSheet({
                         <Button size="sm" aria-label="Add client" disabled={!addClient || busy} onClick={() => run("Client added", async () => { await shiftRpc.addClient(shift.id, addClient, scope); setAddClient(""); })}><UserPlus className="h-4 w-4" /></Button>
                       </div>
                     )}
-                  </section>
+                  </section>}
 
                   {shift.billing === "billing" ? (
                     <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
@@ -582,6 +582,12 @@ export default function ShiftDetailSheet({
                   </section>
                   )}
 
+                  {shift.is_sleepover && !office && !cancelled && (
+                    <AwakePanel shiftId={shift.id} start={shift.start_time} end={shift.end_time} tz={tz} editable={!approved && !shift.deleted}
+                      people={(shift.shift_workers ?? []).map((w: any) => ({ id: w.caregiver_id, name: w.caregivers?.name ?? "Staff" }))}
+                      items={items} onChanged={() => { void load(); onChanged?.(); }} />
+                  )}
+
                   <section className="space-y-3 rounded-xl border p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold">Shift setup</h3>
@@ -620,7 +626,7 @@ export default function ShiftDetailSheet({
                     )}
                   </section>
 
-                  {editable && (
+                  {editable && !office && (
                     <section className="space-y-2 rounded-md border p-3">
                       <h3 className="flex items-center gap-1 text-sm font-semibold"><Scissors className="h-4 w-4" />Split this shift</h3>
                       <p className="text-xs text-muted-foreground">
@@ -665,21 +671,10 @@ export default function ShiftDetailSheet({
                       })}
                     </section>
                   )}
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    {[
-                      { label: "Billed", value: billable },
-                      { label: approved ? "Staff cost" : "Staff cost (est.)", value: payable },
-                      { label: "Margin", value: margin },
-                    ].map((m) => (
-                      <div key={m.label} className="rounded-xl border p-3">
-                        <p className="text-xs text-muted-foreground">{m.label}</p>
-                        <p className={cn("mt-1 text-lg font-semibold tabular-nums", m.label === "Margin" && margin < 0 && "text-destructive")}>{money(m.value)}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {billable > 0 && <p className="text-center text-xs text-muted-foreground">Margin {((margin / billable) * 100).toFixed(0)}% of the billed amount</p>}
+                  <FinancialsPanel key={`${shift.id}|${shift.updated_at ?? ""}|${chargesTotal}`} shiftId={shift.id} date={isoToZonedInput(shift.start_time, tz).slice(0, 10)} />
                   {cancelled && <p className="rounded-md bg-muted p-2 text-xs">{shift.cancelled_by === "provider" ? "Cancelled by us, so nothing is billed or paid." : "Cancelled by the client, so it is still billed and paid."}</p>}
 
+                  {!office && <>
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Billing lines</h3>
                     {(shift.shift_segments ?? []).length === 0 && <p className="text-sm text-muted-foreground">Not priced yet. Set a support family or cost code.</p>}
@@ -711,6 +706,7 @@ export default function ShiftDetailSheet({
                     editable={!approved && !shift.deleted && !cancelled}
                     onTotal={setChargesTotal}
                   />
+                  </>}
 
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Staff pay</h3>

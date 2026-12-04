@@ -442,3 +442,97 @@ export function PartsCard({ shiftId, clients, tz }: { shiftId: string; clients: 
     </Card>
   );
 }
+
+/* ---------------------------------------------------------------------------------------------- */
+
+type Awake = { id: string; started_at: string; ended_at: string; note: string | null; status: 'pending' | 'approved' | 'declined'; decision_note: string | null };
+
+/** "HH:MM" inside the sleepover, as an instant. Times before the start are the next morning. */
+function inShift(start: string, hhmm: string, tz: string): string | null {
+  const m = /^(\d{1,2}):?(\d{2})$/.exec(hhmm.trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+  const [h0, m0] = formatTime(start, tz).split(':').map(Number);
+  const diff = (((Number(m[1]) * 60 + Number(m[2])) - (h0 * 60 + m0)) % 1440 + 1440) % 1440;
+  return new Date(new Date(start).getTime() + diff * 60_000).toISOString();
+}
+
+/**
+ * Sleepover: time you were woken and had to work. The office approves it and it's paid at the
+ * hourly rate on top of the sleepover allowance.
+ */
+export function AwakeCard({ shiftId, start, end, tz, canAdd }: { shiftId: string; start: string; end: string; tz: string; canAdd: boolean }) {
+  const [rows, setRows] = useState<Awake[]>([]);
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const { data } = await supabase.from('shift_awake').select('id,started_at,ended_at,note,status,decision_note').eq('shift_id', shiftId).order('started_at');
+    return (data ?? []) as Awake[];
+  }, [shiftId]);
+  useEffect(() => {
+    let alive = true;
+    void load().then((r) => { if (alive) setRows(r); });
+    return () => { alive = false; };
+  }, [load]);
+
+  async function save() {
+    const s = inShift(start, from, tz);
+    let e = inShift(start, to, tz);
+    if (!s || !e) return Alert.alert('Check the times', 'Use 24-hour times like 02:15.');
+    if (new Date(e) <= new Date(s)) e = new Date(new Date(e).getTime() + 86_400_000).toISOString();
+    setBusy(true);
+    try {
+      await rpc('log_awake', { p_shift: shiftId, p_start: s, p_end: e, p_note: note.trim() || null, p_caregiver: null });
+      setFrom(''); setTo(''); setNote(''); setOpen(false);
+      setRows(await load());
+    } catch (err) {
+      Alert.alert('Could not save', parseError(err).message);
+    } finally { setBusy(false); }
+  }
+
+  async function remove(id: string) {
+    try { await rpc('remove_awake', { p_id: id }); setRows(await load()); }
+    catch (err) { Alert.alert('Could not remove', parseError(err).message); }
+  }
+
+  const tone = { pending: 'warn', approved: 'ok', declined: 'muted' } as const;
+  return (
+    <Card>
+      <Label>Awake time</Label>
+      {rows.length === 0 && !open && <Muted>Woken up and had to help? Log it here. Once the office approves it, it&apos;s paid at your hourly rate on top of the sleepover.</Muted>}
+      {rows.map((a) => (
+        <View key={a.id} style={{ gap: 2, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#eef2f7' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>{formatTime(a.started_at, tz)}-{formatTime(a.ended_at, tz)}</Text>
+            <Pill text={a.status === 'pending' ? 'Waiting for the office' : a.status === 'approved' ? 'Approved' : 'Declined'} tone={tone[a.status]} />
+            {a.status === 'pending' && (
+              <Pressable onPress={() => Alert.alert('Remove this awake time?', undefined, [{ text: 'Keep' }, { text: 'Remove', style: 'destructive', onPress: () => void remove(a.id) }])}
+                accessibilityRole="button" accessibilityLabel="Remove awake time" style={{ marginLeft: 'auto', padding: 4 }}>
+                <Text style={{ color: colors.danger, fontWeight: '600' }}>Remove</Text>
+              </Pressable>
+            )}
+          </View>
+          {a.note ? <Muted>{a.note}</Muted> : null}
+          {a.decision_note ? <Muted>Office: {a.decision_note}</Muted> : null}
+        </View>
+      ))}
+      {open ? (
+        <View style={{ gap: 8, marginTop: 6 }}>
+          <Muted>Between {formatTime(start, tz)} and {formatTime(end, tz)}, 24-hour time.</Muted>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Input value={from} onChangeText={setFrom} placeholder="From 02:15" keyboardType="numbers-and-punctuation" accessibilityLabel="Awake from" style={{ flex: 1 }} />
+            <Input value={to} onChangeText={setTo} placeholder="To 03:00" keyboardType="numbers-and-punctuation" accessibilityLabel="Awake until" style={{ flex: 1 }} />
+          </View>
+          <Input value={note} onChangeText={setNote} placeholder="What happened (optional)" maxLength={500} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button title="Cancel" kind="outline" onPress={() => setOpen(false)} style={{ flex: 1 }} />
+            <Button title="Save" onPress={() => void save()} loading={busy} disabled={!from || !to} style={{ flex: 1 }} />
+          </View>
+        </View>
+      ) : canAdd && <Button title="Log awake time" kind="outline" onPress={() => setOpen(true)} style={{ marginTop: 6 }} />}
+    </Card>
+  );
+}

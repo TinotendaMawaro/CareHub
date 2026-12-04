@@ -163,7 +163,7 @@ export function shiftNames(r: any, clients: Client[] = [], caregivers: Caregiver
   const caregiver = caregivers.find((c) => c.id === r.caregiver_id);
   const w = Array.isArray(r.caregivers) ? r.caregivers[0] : r.caregivers;
   return {
-    clientName: client?.fullName || embeddedClientName(r) || 'Unknown client',
+    clientName: r.kind === 'office' ? 'Office shift' : client?.fullName || embeddedClientName(r) || 'Unknown client',
     caregiverName: caregiver?.name || w?.name || (r.caregiver_id ? 'Unknown staff' : 'Unassigned'),
   };
 }
@@ -172,7 +172,8 @@ export function mapShift(r: any, clients: Client[] = [], caregivers: Caregiver[]
   return {
     id: str(r.id)!,
     shiftId: str(r.id)!,
-    clientId: str(r.client_id)!,
+    clientId: str(r.client_id) ?? '',
+    kind: r.kind === 'office' ? 'office' : 'client',
     caregiverId: r.caregiver_id ?? null,
     serviceType: r.service_type,
     date: str(r.date)?.split('T')[0] ?? '',
@@ -725,6 +726,11 @@ export function mapPayrollSettings(r: any): PayrollSettings {
     overtimePercent: r.overtime_percent == null ? 50 : num(r.overtime_percent),
     overtimeCode: str(r.overtime_code) ?? null,
     kmRate: r.km_rate == null ? 0.88 : num(r.km_rate),
+    superPercent: r.super_percent == null ? 12 : num(r.super_percent),
+    estimateOvertime: r.estimate_overtime !== false,
+    dailyOtHours: r.daily_ot_hours == null ? 10 : num(r.daily_ot_hours),
+    weeklyOtHours: r.weekly_ot_hours == null ? 38 : num(r.weekly_ot_hours),
+    otFirstHours: r.ot_first_hours == null ? 2 : num(r.ot_first_hours),
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
   };
@@ -878,6 +884,11 @@ export function toPayrollSettingsRow(d: Partial<PayrollSettings>): Record<string
   if (d.overtimePercent !== undefined) row.overtime_percent = d.overtimePercent;
   if (d.overtimeCode !== undefined) row.overtime_code = d.overtimeCode || null;
   if (d.kmRate !== undefined) row.km_rate = d.kmRate;
+  if (d.superPercent !== undefined) row.super_percent = d.superPercent;
+  if (d.estimateOvertime !== undefined) row.estimate_overtime = d.estimateOvertime;
+  if (d.dailyOtHours !== undefined) row.daily_ot_hours = d.dailyOtHours;
+  if (d.weeklyOtHours !== undefined) row.weekly_ot_hours = d.weeklyOtHours;
+  if (d.otFirstHours !== undefined) row.ot_first_hours = d.otFirstHours;
   return row;
 }
 

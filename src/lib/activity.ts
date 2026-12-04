@@ -47,6 +47,12 @@ export const SHIFT_ACTIONS: Record<string, string> = {
   auto_clock_out: "Clocked out automatically (sleepover changeover)",
   draft_rostering_on: "Draft rostering turned on",
   draft_rostering_off: "Draft rostering turned off",
+  client_changed: "Client changed",
+  bulk_edited: "Changed in a bulk edit",
+  awake_logged: "Awake time logged",
+  awake_approved: "Awake time approved",
+  awake_declined: "Awake time declined",
+  awake_removed: "Awake time removed",
 };
 
 /** Resource types, in the order the filter lists them. */
@@ -98,6 +104,10 @@ const FIELD: Record<string, string> = {
   default_geofence_required: "Check location at clock-in", require_note_on_end: "Note required to finish",
   auto_clock_sleepover: "Sleepover auto clock-over", trip_odometer_required: "Odometer readings required",
   draft_rostering: "Draft rostering", handback_enabled: "Staff can hand back shifts", minute_interval: "Time steps (minutes)",
+  allow_staff_overlap: "Staff can be double-booked", office_shifts: "Office shifts", low_margin_pct: "Low margin below %",
+  loss_margin_pct: "Loss below %", costing_access: "Who sees shift costing", super_percent: "Super %",
+  daily_ot_hours: "Daily overtime after (hours)", weekly_ot_hours: "Weekly overtime after (hours)", ot_first_hours: "Time and a half for (hours)",
+  estimate_overtime: "Estimate overtime in costing", kind: "Kind",
 };
 
 export const fieldLabel = (k: string) => FIELD[k] ?? k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());

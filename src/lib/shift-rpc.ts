@@ -88,6 +88,48 @@ export type CreateShiftsInput = {
   repeat?: RepeatRule;
   /** standard (default), cover (worked, not billed) or billing (billed, nobody works it). */
   billing?: "standard" | "cover" | "billing";
+  /** office: internal work with no client (client_ids must be empty). */
+  kind?: "client" | "office";
+  /** Rotate staff on a repeating shift: one list per turn (week by week; an empty list leaves that turn unassigned). */
+  rotation?: string[][];
+};
+
+export type ShiftOverlap = {
+  shift_id: string; caregiver_id: string; other_id: string; other_start: string; other_end: string; other_label: string; other_office: boolean;
+};
+
+export type CostState = "profitable" | "low" | "loss" | "not_costed" | "cover" | "billing" | "office" | "cancelled";
+export type CostWorker = {
+  caregiver_id: string; name: string; hours: number; base: number; bonus: number; ot15_hours: number; ot2_hours: number;
+  overtime: number; manual_overtime: boolean; travel: number; rate_missing: boolean;
+};
+export type CostLine = { kind: "line" | "charge"; client: string; item: string; name: string | null; band?: string | null; start: string; units: number; rate: number; amount: number };
+export type ShiftCost = {
+  id: string; state: CostState; reason: string | null; overtime: boolean;
+  /** Only with full access. */
+  revenue?: number; cost?: number; margin?: number | null; margin_pct?: number | null; actual?: boolean; super_pct?: number;
+  workers?: CostWorker[]; lines?: CostLine[] | null;
+};
+export type RosterCosting = { access: "full" | "indicator"; low_pct: number; loss_pct: number; shifts: ShiftCost[] };
+
+export type BulkChanges = {
+  staff?: { mode: "replace" | "add" | "remove" | "unassign"; ids?: string[] };
+  client?: string;
+  shift_type_id?: string | null;
+  time?: { start: string; end: string };
+  address?: string;
+  notes?: string;
+  published?: boolean;
+};
+export type BulkRow = {
+  id: string; date: string; start: string; end: string; ok: boolean; blocked: string | null; error: string | null;
+  conflicts: { kind: "overlap" | "leave"; caregiver_id: string; text: string }[];
+};
+export type BulkResult = { applied: boolean; ok: number; skipped: number; clients: number; rows: BulkRow[] };
+
+export type AwakePeriod = {
+  id: string; shift_id: string; caregiver_id: string; started_at: string; ended_at: string; note: string | null;
+  status: "pending" | "approved" | "declined"; decision_note: string | null; billed: boolean; decided_at: string | null;
 };
 
 export type CreateShiftsResult = {
@@ -222,7 +264,18 @@ export const shiftRpc = {
     }),
   syncStatuses: () => call<number>("sync_shift_statuses"),
   /** Sleepover changeovers, then late and no-show statuses. Also runs every 5 minutes on the server. */
-  runShiftClock: () => call<{ changeovers: number; statuses: number }>("run_shift_clock"),
+  runShiftClock: () => call<{ changeovers: number; statuses: number; office: number }>("run_shift_clock"),
+  overlaps: (from: string, to: string, shiftId: string | null = null) =>
+    call<ShiftOverlap[]>("shift_overlaps", { p_from: from, p_to: to, p_shift: shiftId }),
+  costing: (from: string, to: string, ids: string[] | null = null) =>
+    call<RosterCosting>("roster_costing", { p_from: from, p_to: to, p_ids: ids }),
+  bulkEdit: (ids: string[], changes: BulkChanges, opts: { apply?: boolean; allowConflicts?: boolean; notify?: boolean } = {}) =>
+    call<BulkResult>("bulk_edit_shifts", { p_ids: ids, p_changes: changes, p_apply: !!opts.apply, p_allow_conflicts: !!opts.allowConflicts, p_notify: !!opts.notify }),
+  logAwake: (shiftId: string, start: string, end: string, note: string | null, caregiverId: string | null = null) =>
+    call<string>("log_awake", { p_shift: shiftId, p_start: start, p_end: end, p_note: note, p_caregiver: caregiverId }),
+  decideAwake: (id: string, approve: boolean, note: string | null = null, billItem: string | null = null) =>
+    call<void>("decide_awake", { p_id: id, p_approve: approve, p_note: note, p_bill_item: billItem }),
+  removeAwake: (id: string) => call<void>("remove_awake", { p_id: id }),
   useTemplate: (id: string) => call<void>("use_shift_template", { p_id: id }),
   activityFeed: (f: ActivityFilter = {}) => call<ActivityEntry[]>("activity_feed", {
     p_from: f.from ?? null, p_to: f.to ?? null, p_entity: f.entity ?? null, p_entity_id: f.entityId ?? null,

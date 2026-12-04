@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "./use-auth";
-import type { Organisation } from "@/lib/types";
+import type { CostingAccess, Organisation } from "@/lib/types";
 
 const DEFAULT_ORG: Organisation = {
   name: "CareHub",
@@ -40,6 +40,11 @@ const DEFAULT_ORG: Organisation = {
   handbackToBoard: false,
   tripOdometerRequired: false,
   autoClockSleepover: false,
+  allowStaffOverlap: false,
+  officeShifts: true,
+  lowMarginPct: 15,
+  lossMarginPct: 0,
+  costingAccess: { manager: "full", office: "indicator" },
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -89,8 +94,19 @@ export function mapOrganisation(r: any): Organisation {
     handbackToBoard: !!r.handback_to_board,
     tripOdometerRequired: !!r.trip_odometer_required,
     autoClockSleepover: !!r.auto_clock_sleepover,
+    allowStaffOverlap: !!r.allow_staff_overlap,
+    officeShifts: r.office_shifts !== false,
+    lowMarginPct: r.low_margin_pct == null ? 15 : Number(r.low_margin_pct),
+    lossMarginPct: r.loss_margin_pct == null ? 0 : Number(r.loss_margin_pct),
+    costingAccess: {
+      manager: access(r.costing_access?.manager, "full"),
+      office: access(r.costing_access?.office, "indicator"),
+    },
   };
 }
+
+const access = (v: unknown, fallback: CostingAccess): CostingAccess =>
+  v === "full" || v === "indicator" || v === "none" ? v : fallback;
 
 export function toOrganisationRow(d: Partial<Organisation>): Record<string, unknown> {
   const map: Record<string, string> = {
@@ -110,6 +126,8 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     // draftRostering is changed only through set_draft_rostering, which also publishes or holds back shifts
     handbackEnabled: "handback_enabled", handbackHours: "handback_hours", handbackToBoard: "handback_to_board",
     tripOdometerRequired: "trip_odometer_required", autoClockSleepover: "auto_clock_sleepover",
+    allowStaffOverlap: "allow_staff_overlap", officeShifts: "office_shifts", lowMarginPct: "low_margin_pct",
+    lossMarginPct: "loss_margin_pct", costingAccess: "costing_access",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;

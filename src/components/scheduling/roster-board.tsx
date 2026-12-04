@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  AlertTriangle, Ban, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Contact, Copy, EyeOff, FilePen, Filter, Gift, HeartHandshake, Home, Hourglass, Lock, Megaphone, Moon,
-  LayoutTemplate, MoreHorizontal, Plus, Printer, Receipt, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
+  AlertTriangle, Ban, Blend, Building2, BriefcaseBusiness, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, Contact, Copy, EyeOff, FilePen, Filter, Gift, HeartHandshake, Home, Hourglass, Lock, Megaphone, Moon,
+  LayoutTemplate, MoreHorizontal, MousePointerClick, Plus, Printer, Receipt, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CopyRosterDialog, PublishDialog, ShiftPreview } from "@/components/scheduling/roster-publish";
+import { BulkBar, BulkEditDialog, FindShiftsDialog, bulkEditable } from "@/components/scheduling/bulk-edit";
+import { CostBadge, CostingStrip, RowCost } from "@/components/scheduling/costing-ui";
 import { HousePlannerDialog } from "@/components/scheduling/house-planner";
 import { ShiftTemplatesDialog } from "@/components/scheduling/shift-templates-dialog";
 import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
@@ -25,6 +27,8 @@ import { useCatalog } from "@/hooks/use-catalog";
 import { useClients } from "@/hooks/use-clients";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { useRosterMeta } from "@/hooks/use-roster-meta";
+import { shiftsVersion, useRosterInsights, type RosterInsights } from "@/hooks/use-roster-insights";
+import { COST_LABEL, summarise } from "@/lib/costing";
 import { useStaffTeams } from "@/hooks/use-staff-teams";
 import { useShifts } from "@/hooks/use-shifts";
 import { useShiftTypes } from "@/hooks/use-shift-types";
@@ -54,6 +58,8 @@ type ViewState = {
   expand: boolean;
   hideOpen: boolean;
   onlyRostered: boolean;
+  /** Show cost, revenue and margin (for roles allowed to see it). */
+  costing: boolean;
   filters: RosterFilters;
 };
 const OPEN = "__open";
@@ -121,7 +127,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const today = isoToZonedInput(new Date(), tz).slice(0, 10);
 
   const [view, setView] = useState<ViewState>(() => ({
-    range: "week", mode: defaultMode, anchor: today, sort: "az", compact: false, expand: false, hideOpen: false, onlyRostered: false, filters: EMPTY_FILTERS,
+    range: "week", mode: defaultMode, anchor: today, sort: "az", compact: false, expand: false, hideOpen: false, onlyRostered: false, costing: false, filters: EMPTY_FILTERS,
   }));
   const restored = useRef(false);
   useEffect(() => {
@@ -155,7 +161,12 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
 
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [create, setCreate] = useState<{ date: string; clientIds?: string[]; workerIds?: string[]; siteId?: string; times?: { start: string; end: string }; templateId?: string } | null>(null);
+  const [create, setCreate] = useState<{ date: string; clientIds?: string[]; workerIds?: string[]; siteId?: string; times?: { start: string; end: string }; templateId?: string; kind?: "office" } | null>(null);
+  // bulk edit: pick shifts on the board (or find them by criteria), then change them in one go
+  const [bulk, setBulk] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [finding, setFinding] = useState(false);
+  const [bulkEditing, setBulkEditing] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -169,6 +180,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey || !t || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
       if (document.querySelector("[role=dialog]")) return;
+      if (e.key === "Escape") { setBulk(false); setSelected(new Set()); return; }
       if (e.key === "ArrowLeft") setView((v) => ({ ...v, anchor: stepAnchor(v.range, v.anchor, -1) }));
       else if (e.key === "ArrowRight") setView((v) => ({ ...v, anchor: stepAnchor(v.range, v.anchor, 1) }));
       else if (e.key.toLowerCase() === "t") setView((v) => ({ ...v, anchor: today }));
@@ -184,7 +196,11 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const days = useMemo(() => rangeDays(view.range, view.anchor), [view.range, view.anchor]);
   const typeOf = useCallback((s: Shift) => resolveShiftType(s, types).id, [types]);
   const inRange = useMemo(() => shifts.filter((s) => s.date >= days[0] && s.date <= days[days.length - 1]), [shifts, days]);
-  const visible = useMemo(() => inRange.filter((s) => matchesFilters(s, view.filters, typeOf, membersOf)), [inRange, view.filters, typeOf, membersOf]);
+  const insights = useRosterInsights(days[0], days[days.length - 1], useMemo(() => shiftsVersion(inRange), [inRange]), view.costing);
+  const overlapping = useMemo(() => new Set(insights.overlaps.keys()), [insights.overlaps]);
+  const visible = useMemo(() => inRange.filter((s) => matchesFilters(s, view.filters, typeOf, membersOf, {
+    overlapping, costState: view.costing && insights.costs ? (id) => insights.costs?.get(id)?.state : undefined,
+  })), [inRange, view.filters, typeOf, membersOf, overlapping, view.costing, insights.costs]);
   const meta = useRosterMeta(useMemo(() => visible.map((s) => s.id), [visible]));
 
   const staffName = useMemo(() => new Map(caregivers.map((c) => [c.id, c.name])), [caregivers]);
@@ -238,6 +254,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
   const who = (s: Shift, row: Row | null) => {
     const ws = workersOf(s).map((w) => staffName.get(w) ?? "Staff");
     const cs = clientsOf(s).map(clientName);
+    if (s.kind === "office") return row?.kind === "staff" || row?.kind === "open" ? "Office shift" : `Office · ${ws.length ? ws.join(", ") : "unassigned"}`;
     if (s.billing === "billing") return row?.kind === "client" ? "Billing" : `${cs.join(", ")} · billing`;
     if (!row) return `${cs.join(", ")}${ws.length ? ` · ${ws.join(", ")}` : " · unassigned"}`;
     if (row.kind === "client") return ws.length ? ws.join(", ") : "Unassigned";
@@ -328,7 +345,20 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
     : null;
   const periodName = view.range === "fortnight" ? "fortnight" : view.range;
 
-  const chipProps = { tz, compact: view.compact, types, meta, hasNote, busyId, onOpen: setOpenId, describe };
+  const toggleSel = (id: string) => setSelected((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const chipProps: ChipCtx = {
+    tz, compact: view.compact, types, meta, hasNote, busyId, onOpen: setOpenId, describe, insights,
+    staffName: (id: string) => staffName.get(id) ?? "Staff", showCost: view.costing,
+    selecting: bulk, selected, onToggle: toggleSel,
+  };
+  const costSummary = useMemo(() => summarise(visible.map((s) => insights.costs?.get(s.id))), [visible, insights.costs]);
+  const byId = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
+  const describeBulk = (id: string) => {
+    const s = byId.get(id);
+    if (!s) return null;
+    const d = describe(s);
+    return { when: `${formatTime(s.startTime, tz)}-${formatTime(s.endTime, tz)}`, what: [s.kind === "office" ? "Office shift" : d.clients.join(", "), d.staff.length ? d.staff.join(", ") : "Unassigned"].join(" · ") };
+  };
 
   return (
     <div className="space-y-4">
@@ -339,6 +369,10 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           <p className="text-sm text-muted-foreground">{description ?? `Plan the ${view.range === "fortnight" ? "fortnight" : view.range} by staff, client or site. Drag to reassign, click to edit.`}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant={view.costing ? "default" : "outline"} onClick={() => set("costing", !view.costing)} aria-pressed={view.costing}
+            title="Show cost, revenue and margin on the roster"><CircleDollarSign className="mr-1.5 h-4 w-4" />Costing</Button>
+          <Button variant={bulk ? "default" : "outline"} aria-pressed={bulk} onClick={() => { setBulk(!bulk); setSelected(new Set()); }}
+            title="Pick several shifts and change them together"><MousePointerClick className="mr-1.5 h-4 w-4" />Bulk edit</Button>
           {view.range !== "month" && (
             <Button variant="outline" onClick={() => setCopying(true)} title={`Copy this ${periodName} to another ${periodName}`}><Copy className="mr-1.5 h-4 w-4" />Copy {periodName}</Button>
           )}
@@ -368,7 +402,24 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
               </button>
             </PopoverContent>
           </Popover>
-          <Button onClick={() => newShift(null, days.includes(today) ? today : days[0])} className="shadow-sm"><Plus className="mr-1 h-4 w-4" />New shift</Button>
+          <div className="flex">
+            <Button onClick={() => newShift(null, days.includes(today) ? today : days[0])} className={cn("shadow-sm", org.officeShifts && "rounded-r-none")}><Plus className="mr-1 h-4 w-4" />New shift</Button>
+            {org.officeShifts && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button className="rounded-l-none border-l border-primary-foreground/25 px-2 shadow-sm" aria-label="More kinds of shift"><ChevronDown className="h-4 w-4" /></Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-72 p-1.5">
+                  <button type="button" onClick={() => setCreate({ date: days.includes(today) ? today : days[0] })} className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted">
+                    <Users className="mt-0.5 h-4 w-4 text-primary" /><span><span className="block text-sm font-medium">Client shift</span><span className="block text-xs text-muted-foreground">Care for one or more clients</span></span>
+                  </button>
+                  <button type="button" onClick={() => setCreate({ date: days.includes(today) ? today : days[0], kind: "office" })} className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted">
+                    <BriefcaseBusiness className="mt-0.5 h-4 w-4 text-primary" /><span><span className="block text-sm font-medium">Office shift</span><span className="block text-xs text-muted-foreground">Training, admin or meetings: paid, never billed, clocked automatically</span></span>
+                  </button>
+                </PopoverContent>
+              </Popover>
+            )}
+          </div>
         </div>
       </div>
 
@@ -428,6 +479,9 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
             {view.filters.types.map((id) => <Pill key={id} onRemove={() => setFilters({ types: view.filters.types.filter((x) => x !== id) })}>Type: {types.find((t) => t.id === id)?.name ?? "?"}</Pill>)}
             {view.filters.sites.map((id) => <Pill key={id} onRemove={() => setFilters({ sites: view.filters.sites.filter((x) => x !== id) })}>Site: {id === NO_SITE ? "No site" : siteName.get(id) ?? "?"}</Pill>)}
             {view.filters.billing && view.filters.billing !== "all" && <Pill onRemove={() => setFilters({ billing: "all" })}>{view.filters.billing === "work" ? "Hiding billing shifts" : "Billing shifts only"}</Pill>}
+            {view.filters.overlap && view.filters.overlap !== "all" && <Pill onRemove={() => setFilters({ overlap: "all" })}>{view.filters.overlap === "only" ? "Double-booked only" : "Hiding double bookings"}</Pill>}
+            {view.filters.kind && view.filters.kind !== "all" && <Pill onRemove={() => setFilters({ kind: "all" })}>{view.filters.kind === "office" ? "Office shifts only" : "Client shifts only"}</Pill>}
+            {(view.filters.cost ?? []).map((c) => <Pill key={c} onRemove={() => setFilters({ cost: (view.filters.cost ?? []).filter((x) => x !== c) })}>{COST_LABEL[c as keyof typeof COST_LABEL] ?? c}{view.costing ? "" : " (turn on Costing)"}</Pill>)}
             <button type="button" className="ml-1 font-medium text-primary hover:underline" onClick={() => set("filters", EMPTY_FILTERS)}>Clear all</button>
           </div>
         )}
@@ -442,8 +496,14 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
         <Insight label="Needs attention" value={String(attention)} tone={attention ? "bad" : "ok"} active={view.filters.quick === "attention"}
           onClick={() => setFilters({ quick: view.filters.quick === "attention" ? "all" : "attention" })} hint={attention ? "Unassigned, unpriced or unconfirmed" : "Nothing to fix"} />
         <Insight label="Billed (ex GST)" value={meta.ready ? money(billed) : "..."} hint="From priced shifts in view" />
-        <Insight label="Average shift" value={live.length ? `${(totalHours / live.length).toFixed(1)} h` : "-"} hint={live.length ? `${money(live.length ? billed / live.length : 0)} each` : "No shifts"} />
+        <Insight label="Double-booked" value={String(visible.filter((s) => overlapping.has(s.id)).length)} tone={visible.some((s) => overlapping.has(s.id)) ? "warn" : "ok"}
+          active={view.filters.overlap === "only"} onClick={() => setFilters({ overlap: view.filters.overlap === "only" ? "all" : "only" })}
+          hint={org.allowStaffOverlap ? "Allowed for your account; click to see them" : "Shifts where someone overlaps"} />
       </div>
+      {view.costing && (
+        <CostingStrip summary={costSummary} access={insights.access} lowPct={insights.lowPct} lossPct={insights.lossPct} error={insights.costingError}
+          active={view.filters.cost ?? []} onToggle={(st) => setFilters({ cost: (view.filters.cost ?? []).includes(st) ? (view.filters.cost ?? []).filter((x) => x !== st) : [...(view.filters.cost ?? []), st] })} />
+      )}
 
       {/* the board */}
       <TooltipProvider delayDuration={450} skipDelayDuration={150}>
@@ -491,12 +551,29 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           <span className="flex items-center gap-1"><Gift className="h-3 w-3" />Bonus</span>
           <span className="flex items-center gap-1"><Receipt className="h-3 w-3" />Billing only</span>
           <span className="flex items-center gap-1"><HeartHandshake className="h-3 w-3" />Care cover (not billed)</span>
+          <span className="flex items-center gap-1"><Blend className="h-3 w-3 text-orange-600" />Someone is double-booked</span>
+          <span className="flex items-center gap-1"><BriefcaseBusiness className="h-3 w-3" />Office shift (no client, clocked automatically)</span>
           {org.showTypeTags && types.map((t) => <span key={t.id} className="flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full" style={{ background: t.colour }} />{t.name}</span>)}
         </div>
-        <p className="mt-2">Keys: ← → move, T today, D W F M change the view. Day view: drag across a row to add a shift, drag a shift&apos;s edge to change its times.</p>
+        <p className="mt-2">Keys: ← → move, T today, D W F M change the view, Esc leaves bulk edit. Day view: drag across a row to add a shift, drag a shift&apos;s edge to change its times.</p>
       </details>
 
       <ShiftDetailSheet shiftId={openId} onClose={() => setOpenId(null)} />
+      {bulk && (
+        <BulkBar count={selected.size} onFind={() => setFinding(true)} onClear={() => setSelected(new Set())}
+          onEdit={() => setBulkEditing(true)} onDone={() => { setBulk(false); setSelected(new Set()); }} />
+      )}
+      {finding && (
+        <FindShiftsDialog open onClose={() => setFinding(false)} shifts={shifts} from={days[0]} to={days[days.length - 1]}
+          staff={caregivers.map((c) => ({ id: c.id, name: c.name }))} clients={clients.map((c) => ({ id: c.id, name: c.fullName }))}
+          types={types.map((t) => ({ id: t.id, name: t.name }))} sites={sites.map((s: any) => ({ id: s.id, name: s.name }))}
+          teams={teams.map((t) => ({ id: t.id, name: t.name }))} membersOf={membersOf} typeOf={typeOf}
+          onSelect={(ids) => setSelected(new Set(ids))} />
+      )}
+      <BulkEditDialog open={bulkEditing} onClose={() => setBulkEditing(false)} ids={[...selected]}
+        staff={caregivers.map((c) => ({ id: c.id, name: c.name }))} clients={clients.map((c) => ({ id: c.id, name: c.fullName }))}
+        types={types.map((t) => ({ id: t.id, name: t.name }))} describe={describeBulk} allowOverlap={org.allowStaffOverlap}
+        onDone={() => setSelected(new Set())} />
       <PublishDialog open={publishing} onClose={() => setPublishing(false)} drafts={drafts} staffName={(id) => staffName.get(id) ?? "Staff"}
         rangeLabel={`${rangeTitle(view.range, view.anchor)}${filtering ? ", filtered" : ""}`} />
       <CopyRosterDialog open={copying} onClose={() => setCopying(false)} from={days[0]} to={days[days.length - 1]} periodName={periodName}
@@ -517,7 +594,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
         }} />
       {create && (
         <CreateShiftsDialog key={JSON.stringify(create)} isOpen onClose={() => setCreate(null)}
-          defaults={{ date: create.date, clientIds: create.clientIds, workerIds: create.workerIds, siteId: create.siteId, times: create.times, templateId: create.templateId }} />
+          defaults={{ date: create.date, clientIds: create.clientIds, workerIds: create.workerIds, siteId: create.siteId, times: create.times, templateId: create.templateId, kind: create.kind }} />
       )}
       <ShiftTemplatesDialog open={templatesOpen} onClose={() => setTemplatesOpen(false)}
         onUse={(t) => { setTemplatesOpen(false); setCreate({ date: days.includes(today) ? today : days[0], templateId: t.id }); }}
@@ -712,6 +789,16 @@ function FilterPanel({ filters, onChange, onClear, caregivers, clients, teams, t
             options={[{ id: "all", label: "Everything" }, { id: "open", label: "Unassigned" }, { id: "attention", label: "Needs attention" }]} />
         </div>
         <div>
+          <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Double bookings</p>
+          <Segmented label="Double bookings" value={filters.overlap ?? "all"} onChange={(v) => onChange({ overlap: v as RosterFilters["overlap"] })}
+            options={[{ id: "all", label: "Show" }, { id: "hide", label: "Hide" }, { id: "only", label: "Only these" }]} />
+        </div>
+        <div>
+          <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Kind</p>
+          <Segmented label="Kind of shift" value={filters.kind ?? "all"} onChange={(v) => onChange({ kind: v as RosterFilters["kind"] })}
+            options={[{ id: "all", label: "All" }, { id: "client", label: "Client" }, { id: "office", label: "Office" }]} />
+        </div>
+        <div>
           <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Billing shifts</p>
           <Segmented label="Billing shifts" value={filters.billing ?? "all"} onChange={(v) => onChange({ billing: v as BillingFilter })}
             options={[{ id: "all", label: "Show" }, { id: "work", label: "Hide" }, { id: "billing", label: "Only these" }]} />
@@ -749,6 +836,8 @@ type ChipCtx = {
   tz: string; compact: boolean; types: ReturnType<typeof useShiftTypes>["types"];
   meta: ReturnType<typeof useRosterMeta>; hasNote: (clientId: string) => boolean; busyId: string | null; onOpen: (id: string) => void;
   describe: (s: Shift) => { staff: string[]; clients: string[]; site: string | null };
+  insights: RosterInsights; staffName: (id: string) => string; showCost: boolean;
+  selecting: boolean; selected: Set<string>; onToggle: (id: string) => void;
 };
 
 function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
@@ -756,10 +845,15 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
 }) {
   const type = resolveShiftType(s, ctx.types);
   const reasons = attentionReasons(s);
-  const canDrag = !!dragFrom && movable(s);
+  const canDrag = !!dragFrom && movable(s) && !ctx.selecting;
   const note = clientsOf(s).some(ctx.hasNote);
   const draft = s.published === false;
   const d = ctx.describe(s);
+  const overlaps = ctx.insights.overlaps.get(s.id);
+  const cost = ctx.showCost ? ctx.insights.costs?.get(s.id) : undefined;
+  const picked = ctx.selecting && ctx.selected.has(s.id);
+  const pickable = ctx.selecting && bulkEditable(s);
+  const overlapText = overlaps?.length ? overlaps.map((o) => `${ctx.staffName(o.caregiver_id)} is also booked ${formatTime(o.other_start, ctx.tz)}-${formatTime(o.other_end, ctx.tz)} (${o.other_label})`).join("; ") : "";
   return (
     <Tooltip>
     <TooltipTrigger asChild>
@@ -767,11 +861,13 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
       type="button"
       draggable={canDrag}
       onDragStart={(e) => { e.dataTransfer.setData("text/plain", `${s.id}|${dragFrom}`); e.dataTransfer.effectAllowed = "move"; }}
-      onClick={() => ctx.onOpen(s.id)}
+      onClick={() => (ctx.selecting ? pickable && ctx.onToggle(s.id) : ctx.onOpen(s.id))}
+      aria-pressed={ctx.selecting ? picked : undefined}
       aria-label={[
         `${formatTime(s.startTime, ctx.tz)}-${formatTime(s.endTime, ctx.tz)}`, type.name, label, draft ? "Draft" : "",
         s.status === "Cancelled" ? "Cancelled" : s.approvedAt ? "Approved" : s.status,
-        ...reasons, ctx.meta.split.has(s.id) ? "Billed in parts" : "", note ? "Client has an office note" : "",
+        ...reasons, ctx.meta.split.has(s.id) ? "Billed in parts" : "", note ? "Client has an office note" : "", overlapText,
+        cost ? COST_LABEL[cost.state] : "", picked ? "Selected" : "",
       ].filter(Boolean).join(", ")}
       style={draft ? { ...style, backgroundImage: DRAFT_BG } : style}
       className={cn(
@@ -781,17 +877,26 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
         canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
         ctx.busyId === s.id && "animate-pulse",
         draft && "opacity-80 outline-dashed outline-1 -outline-offset-1 outline-slate-400 ring-transparent",
+        ctx.selecting && !pickable && "cursor-not-allowed opacity-40",
+        picked && "ring-2 ring-primary ring-offset-1 ring-offset-background",
         className,
       )}
     >
       {/* the shift type runs down the left edge like a spine */}
       <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: type.colour }} />
-      {reasons.length > 0 && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500 ring-2 ring-white/70" />}
+      {reasons.length > 0 && !ctx.selecting && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500 ring-2 ring-white/70" />}
+      {pickable && (
+        <span aria-hidden className={cn("absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded border bg-background", picked && "border-primary bg-primary text-primary-foreground")}>
+          {picked && <Check className="h-3 w-3" />}
+        </span>
+      )}
       <span className="block pl-1.5">
         <span className="flex items-center gap-1 font-semibold tabular-nums">
           {s.status === "In Progress" && <span className="relative flex h-1.5 w-1.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-60" /><span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" /></span>}
           {formatTime(s.startTime, ctx.tz)}-{formatTime(s.endTime, ctx.tz)}
           <span className="ml-auto flex shrink-0 items-center gap-0.5 pr-2 opacity-70">
+            {!!overlaps?.length && <Blend className="h-3 w-3 text-orange-600" aria-label="Double-booked" />}
+            {s.kind === "office" && <BriefcaseBusiness className="h-3 w-3" aria-label="Office shift" />}
             {s.seriesId && <Repeat className="h-3 w-3" aria-label="Repeats" />}
             {ctx.meta.split.has(s.id) && <Scissors className="h-3 w-3" aria-label="Billed in parts" />}
             {s.approvedAt && <Lock className="h-3 w-3" aria-label="Approved" />}
@@ -805,13 +910,21 @@ function ShiftChip({ s, label, ctx, dragFrom, className, style, children }: {
           </span>
         </span>
         <span className="block truncate font-medium opacity-90">{label}</span>
-        {!ctx.compact && <span className="block truncate opacity-60">{reasons[0] ?? (s.billing === "billing" ? "Billing only" : s.billing === "cover" ? `Care cover · ${type.name}` : type.name)}</span>}
+        {!ctx.compact && (
+          <span className="flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate opacity-60">{reasons[0] ?? (s.kind === "office" ? `Office · ${type.name}` : s.billing === "billing" ? "Billing only" : s.billing === "cover" ? `Care cover · ${type.name}` : type.name)}</span>
+            {cost && cost.state !== "not_costed" && <CostBadge cost={cost} />}
+          </span>
+        )}
+        {cost?.state === "not_costed" && !ctx.compact && <CostBadge cost={cost} />}
+        {ctx.compact && cost && cost.state !== "not_costed" && <span className="absolute bottom-0.5 right-1"><CostBadge cost={cost} /></span>}
       </span>
       {children}
     </button>
     </TooltipTrigger>
     <TooltipContent side="right" align="start" className="hidden sm:block">
-      <ShiftPreview s={s} tz={ctx.tz} typeName={type.name} typeColour={type.colour} staff={d.staff} clients={d.clients} site={d.site} reasons={reasons} />
+      <ShiftPreview s={s} tz={ctx.tz} typeName={type.name} typeColour={type.colour} staff={d.staff} clients={s.kind === "office" ? ["Office shift"] : d.clients} site={d.site}
+        reasons={[...reasons, ...(overlaps ?? []).map((o) => `${ctx.staffName(o.caregiver_id)} is also booked ${formatTime(o.other_start, ctx.tz)}-${formatTime(o.other_end, ctx.tz)}: ${o.other_label}`)]} />
     </TooltipContent>
     </Tooltip>
   );
@@ -861,7 +974,7 @@ function GridView({ days, today, rows, byRow, mode, expand, who, move, onNew, on
                 </th>
               );
             })}
-            <th className="w-16 border-b px-2 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Hours</th>
+            <th className={cn("border-b px-2 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground", chip.showCost ? "w-24" : "w-16")}>{chip.showCost ? "Hours · margin" : "Hours"}</th>
           </tr>
         </thead>
         <tbody>
@@ -901,7 +1014,12 @@ function GridView({ days, today, rows, byRow, mode, expand, who, move, onNew, on
                     </td>
                   );
                 })}
-                <td className="border-b px-2 py-2 text-right align-top text-sm tabular-nums text-muted-foreground">{hrs ? hrs.toFixed(1) : "-"}</td>
+                <td className="border-b px-2 py-2 text-right align-top text-sm tabular-nums text-muted-foreground">
+                  <span className="block">{hrs ? hrs.toFixed(1) : "-"}</span>
+                  {chip.showCost && chip.insights.costs && row.kind !== "open" && (
+                    <RowCost costs={list.map((s) => chip.insights.costs?.get(s.id)).filter((c): c is NonNullable<typeof c> => !!c)} lowPct={chip.insights.lowPct} lossPct={chip.insights.lossPct} />
+                  )}
+                </td>
               </tr>
             );
           })}

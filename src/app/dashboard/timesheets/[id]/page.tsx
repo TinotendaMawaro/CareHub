@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Check, Timer } from "lucide-react";
+import { AlarmClock, ArrowLeft, Blend, BriefcaseBusiness, Check, Timer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,10 +16,12 @@ import { usePayPeriods, useTimesheetAdjustments, useTimesheetTotals, useTimeshee
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
 import { formatWhen, money } from "@/lib/format";
+import { shiftRpc } from "@/lib/shift-rpc";
 
 type Line = {
   id: string; start_time: string; end_time: string; status: string; approved_at: string | null;
   approval_status: string; clientName: string; hours: number | null; pay: number | null; overtime: boolean; auto: boolean;
+  office: boolean; awake: { approved: number; pending: number }; overlaps: number;
 };
 
 export default function TimesheetDetailPage() {
@@ -41,7 +43,7 @@ export default function TimesheetDetailPage() {
     if (!timesheet || !period) return;
     const { data, error } = await supabase
       .from("shifts")
-      .select("id,start_time,end_time,status,approved_at,approval_status,clients(first_name,last_name),shift_workers!inner(caregiver_id,approved_hours,hours_worked,pay_amount,overtime,auto_clock_in,auto_clock_out)")
+      .select("id,start_time,end_time,status,approved_at,approval_status,kind,clients(first_name,last_name),shift_workers!inner(caregiver_id,approved_hours,hours_worked,pay_amount,overtime,auto_clock_in,auto_clock_out)")
       .eq("shift_workers.caregiver_id", timesheet.caregiverId)
       .eq("deleted", false)
       .gte("date", period.periodStart)
@@ -51,13 +53,29 @@ export default function TimesheetDetailPage() {
       toast({ title: "Could not load shifts", description: error.message, variant: "destructive" });
       return;
     }
+    const ids = (data ?? []).map((s: any) => s.id);
+    // Awake time on sleepovers and double bookings, so they're seen before the timesheet is approved.
+    const [aw, ov] = await Promise.all([
+      ids.length ? supabase.from("shift_awake").select("shift_id,started_at,ended_at,status").eq("caregiver_id", timesheet.caregiverId).in("shift_id", ids) : Promise.resolve({ data: [] as any[] }),
+      shiftRpc.overlaps(period.periodStart, period.periodEnd).catch(() => []),
+    ]);
+    const awake = new Map<string, { approved: number; pending: number }>();
+    for (const a of (aw.data ?? []) as any[]) {
+      const h = (new Date(a.ended_at).getTime() - new Date(a.started_at).getTime()) / 3_600_000;
+      const cur = awake.get(a.shift_id) ?? { approved: 0, pending: 0 };
+      if (a.status === "approved") cur.approved += h; else if (a.status === "pending") cur.pending += h;
+      awake.set(a.shift_id, cur);
+    }
+    const clashes = new Map<string, number>();
+    for (const o of ov ?? []) if (o.caregiver_id === timesheet.caregiverId) clashes.set(o.shift_id, (clashes.get(o.shift_id) ?? 0) + 1);
     setLines(
       (data ?? []).map((s: any) => {
         const w = s.shift_workers[0];
         return {
           id: s.id, start_time: s.start_time, end_time: s.end_time, status: s.status, approved_at: s.approved_at,
           approval_status: s.approval_status,
-          clientName: s.clients ? `${s.clients.first_name} ${s.clients.last_name}` : "",
+          clientName: s.clients ? `${s.clients.first_name} ${s.clients.last_name}` : s.kind === "office" ? "Office shift" : "",
+          office: s.kind === "office", awake: awake.get(s.id) ?? { approved: 0, pending: 0 }, overlaps: clashes.get(s.id) ?? 0,
           hours: w.approved_hours ?? w.hours_worked, pay: w.pay_amount, overtime: !!w.overtime, auto: !!(w.auto_clock_in || w.auto_clock_out),
         };
       })
@@ -125,7 +143,9 @@ export default function TimesheetDetailPage() {
               {lines.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell>{formatWhen(l.start_time)}</TableCell>
-                  <TableCell>{l.clientName}{l.overtime && <Badge variant="outline" className="ml-2 h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}{l.auto && <Badge variant="outline" className="ml-2 h-5 border-violet-300 px-1.5 text-[10px] text-violet-800" title="Clocked in or out at the rostered sleepover changeover">Auto clock</Badge>}</TableCell>
+                  <TableCell>{l.office && <BriefcaseBusiness className="mr-1 inline h-3.5 w-3.5 text-sky-700" aria-hidden />}{l.clientName}{l.overtime && <Badge variant="outline" className="ml-2 h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}{l.auto && <Badge variant="outline" className="ml-2 h-5 border-violet-300 px-1.5 text-[10px] text-violet-800" title={l.office ? "Office shifts clock in and out at the rostered times" : "Clocked in or out at the rostered sleepover changeover"}>Auto clock</Badge>}
+                    {l.awake.approved + l.awake.pending > 0 && <Badge variant="outline" className="ml-2 h-5 gap-1 border-violet-300 px-1.5 text-[10px] text-violet-800" title="Awake time on the sleepover, paid at the hourly rate once approved"><AlarmClock className="h-3 w-3" />Awake {l.awake.approved.toFixed(2)} h{l.awake.pending > 0 ? ` (+${l.awake.pending.toFixed(2)} h to review)` : ""}</Badge>}
+                    {l.overlaps > 0 && <Badge variant="outline" className="ml-2 h-5 gap-1 border-amber-300 px-1.5 text-[10px] text-amber-800" title="Booked on another shift at the same time"><Blend className="h-3 w-3" />Double-booked</Badge>}</TableCell>
                   <TableCell><Badge variant="outline">{l.approved_at ? "Approved" : l.status}</Badge></TableCell>
                   <TableCell className="text-right">{l.hours != null ? Number(l.hours).toFixed(2) : "-"}</TableCell>
                   <TableCell className="text-right">{l.pay != null ? money(l.pay) : "-"}</TableCell>

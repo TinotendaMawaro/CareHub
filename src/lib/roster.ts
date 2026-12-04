@@ -18,10 +18,19 @@ export type RosterFilters = {
   quick: QuickFilter;
   /** work: hide billing-only shifts. billing: only them. */
   billing?: BillingFilter;
+  /** only: shifts where someone is double-booked. hide: leave them out. */
+  overlap?: "all" | "only" | "hide";
+  /** Costing states to show (profitable, low, loss, not_costed). */
+  cost?: string[];
+  /** client or office shifts only. */
+  kind?: "all" | "client" | "office";
 };
+
+/** What the roster knows beyond the shift row: who is double-booked and each shift's costing state. */
+export type FilterExtras = { overlapping?: Set<string>; costState?: (id: string) => string | undefined };
 export type BillingFilter = "all" | "work" | "billing";
 
-export const EMPTY_FILTERS: RosterFilters = { people: [], statuses: [], types: [], sites: [], quick: "all", billing: "all" };
+export const EMPTY_FILTERS: RosterFilters = { people: [], statuses: [], types: [], sites: [], quick: "all", billing: "all", overlap: "all", cost: [], kind: "all" };
 
 /** Status groups people think in, rather than the raw database statuses. */
 export const STATUS_GROUPS: { id: string; label: string; test: (s: Shift) => boolean }[] = [
@@ -34,7 +43,7 @@ export const STATUS_GROUPS: { id: string; label: string; test: (s: Shift) => boo
 ];
 
 export const workersOf = (s: Shift) => (s.workerIds && s.workerIds.length ? s.workerIds : s.caregiverId ? [s.caregiverId] : []);
-export const clientsOf = (s: Shift) => (s.clientIds && s.clientIds.length ? s.clientIds : [s.clientId]);
+export const clientsOf = (s: Shift) => (s.clientIds && s.clientIds.length ? s.clientIds : s.clientId ? [s.clientId] : []);
 export const shiftHours = (s: Shift) => Math.max(0, (new Date(s.endTime).getTime() - new Date(s.startTime).getTime()) / 3_600_000);
 
 /** Staff still needed on the shift (0 when fully staffed or cancelled). */
@@ -92,7 +101,7 @@ export function rangeTitle(range: RangeKind, anchor: string): string {
  * Does a shift pass the filters? People filters match a shift that has any chosen person on it; a
  * team matches when anyone in it is on the shift (teams maps a team id to its staff ids).
  */
-export function matchesFilters(s: Shift, f: RosterFilters, typeOf: (s: Shift) => string, teams: Record<string, string[]> = {}): boolean {
+export function matchesFilters(s: Shift, f: RosterFilters, typeOf: (s: Shift) => string, teams: Record<string, string[]> = {}, extras: FilterExtras = {}): boolean {
   if (f.people.length) {
     const staff = new Set(workersOf(s));
     const clients = new Set(clientsOf(s));
@@ -107,11 +116,17 @@ export function matchesFilters(s: Shift, f: RosterFilters, typeOf: (s: Shift) =>
   if (f.quick === "attention" && attentionReasons(s).length === 0) return false;
   if (f.billing === "work" && s.billing === "billing") return false;
   if (f.billing === "billing" && s.billing !== "billing") return false;
+  if (f.kind === "office" && s.kind !== "office") return false;
+  if (f.kind === "client" && s.kind === "office") return false;
+  if (extras.overlapping && f.overlap === "only" && !extras.overlapping.has(s.id)) return false;
+  if (extras.overlapping && f.overlap === "hide" && extras.overlapping.has(s.id)) return false;
+  if (f.cost?.length && extras.costState && !f.cost.includes(extras.costState(s.id) ?? "")) return false;
   return true;
 }
 
 export const filterCount = (f: RosterFilters) =>
-  f.people.length + f.statuses.length + f.types.length + f.sites.length + (f.quick === "all" ? 0 : 1) + (f.billing && f.billing !== "all" ? 1 : 0);
+  f.people.length + f.statuses.length + f.types.length + f.sites.length + (f.quick === "all" ? 0 : 1) + (f.billing && f.billing !== "all" ? 1 : 0)
+  + (f.overlap && f.overlap !== "all" ? 1 : 0) + (f.cost?.length ?? 0) + (f.kind && f.kind !== "all" ? 1 : 0);
 
 /**
  * Lanes for the day timeline: shifts that overlap in time sit on separate lanes so none hide each
