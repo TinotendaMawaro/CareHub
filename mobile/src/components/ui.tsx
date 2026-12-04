@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -13,6 +14,42 @@ export const colors = {
   danger: '#dc2626', ok: '#059669', warn: '#d97706',
 };
 
+/** Accent hues used alongside the brand colour: lively but soft, so screens feel colourful without shouting. */
+export const accents = {
+  violet: '#7c3aed', sky: '#0ea5e9', pink: '#ec4899', emerald: '#10b981', amber: '#f59e0b', indigo: '#6366f1', rose: '#f43f5e', teal: '#14b8a6',
+};
+
+export type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/** A modern line icon (Ionicons), optionally in a glowing gradient bubble. */
+export function Icon({ name, size = 18, color = colors.text, bubble, glow }: { name: IconName; size?: number; color?: string; bubble?: [string, string]; glow?: boolean }) {
+  if (!bubble) return <Ionicons name={name} size={size} color={color} />;
+  const d = Math.round(size * 1.95);
+  return (
+    <View style={glow ? { shadowColor: bubble[0], shadowOpacity: 0.55, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 5, borderRadius: d / 2 } : undefined}>
+      <LinearGradient colors={bubble} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: d, height: d, borderRadius: d / 2, alignItems: 'center', justifyContent: 'center' }}>
+        <LinearGradient colors={['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: d / 2, borderTopLeftRadius: d / 2, borderTopRightRadius: d / 2 }} />
+        <Ionicons name={name} size={size} color="#fff" />
+      </LinearGradient>
+    </View>
+  );
+}
+
+/** Section title with a small coloured icon and an optional count. */
+export function SectionHeader({ title, icon, tint, count }: { title: string; icon: IconName; tint: string; count?: number }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, marginBottom: 8 }}>
+      <Icon name={icon} size={13} bubble={[tint, shade(tint, 0.75)]} glow />
+      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, letterSpacing: -0.2 }}>{title}</Text>
+      {count != null && count > 0 && (
+        <View style={{ backgroundColor: `${tint}1f`, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 }}>
+          <Text style={{ color: tint, fontSize: 12, fontWeight: '800' }}>{count}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /** Space to leave at the bottom of tab screens so content clears the floating glass tab bar. */
 export const TAB_BAR_SPACE = 110;
 
@@ -25,7 +62,7 @@ export function readableOn(hex: string): string {
 }
 
 /** Scales a #rrggbb colour towards black (f < 1) for gradient ends. */
-function shade(hex: string, f: number): string {
+export function shade(hex: string, f: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
   if (Number.isNaN(n)) return hex;
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * f))).toString(16).padStart(2, '0');
@@ -42,11 +79,12 @@ export function Backdrop() {
   const b = org.brandColor;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
-      <LinearGradient colors={[`${b}33`, '#f4f7fb', '#eef3fa']} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFill} />
-      <View style={{ position: 'absolute', top: -80, right: -60, width: 260, height: 260, borderRadius: 130, backgroundColor: b, opacity: 0.28 }} />
-      <View style={{ position: 'absolute', top: 260, left: -110, width: 280, height: 280, borderRadius: 140, backgroundColor: shade(b, 0.7), opacity: 0.16 }} />
-      <View style={{ position: 'absolute', bottom: 40, right: -90, width: 300, height: 300, borderRadius: 150, backgroundColor: b, opacity: 0.14 }} />
-      <BlurView intensity={70} tint="light" style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={[`${b}40`, '#f5f3ff', '#eef6ff', '#fdf2f8']} locations={[0, 0.35, 0.7, 1]} style={StyleSheet.absoluteFill} />
+      <View style={{ position: 'absolute', top: -90, right: -70, width: 280, height: 280, borderRadius: 140, backgroundColor: b, opacity: 0.32 }} />
+      <View style={{ position: 'absolute', top: 120, left: -120, width: 260, height: 260, borderRadius: 130, backgroundColor: accents.violet, opacity: 0.16 }} />
+      <View style={{ position: 'absolute', top: 420, right: -100, width: 260, height: 260, borderRadius: 130, backgroundColor: accents.sky, opacity: 0.16 }} />
+      <View style={{ position: 'absolute', bottom: -60, left: -40, width: 300, height: 300, borderRadius: 150, backgroundColor: accents.pink, opacity: 0.12 }} />
+      <BlurView intensity={80} tint="light" style={StyleSheet.absoluteFill} />
     </View>
   );
 }
@@ -68,7 +106,8 @@ export function Glass({
     <View style={[s.shadow, { borderRadius: radius }, style]}>
       <View style={[s.clip, { borderRadius: radius }]}>
         <BlurView intensity={intensity} tint="light" style={StyleSheet.absoluteFill} />
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.55)' }]} />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.62)' }]} />
+        <LinearGradient pointerEvents="none" colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 42 }} />
         <View style={[{ padding: 16, gap: 6 }, innerStyle]}>{children}</View>
       </View>
     </View>
@@ -142,8 +181,9 @@ export function Pill({ text, tone = 'muted' }: { text: string; tone?: 'ok' | 'wa
   const { org } = useSession();
   const c = tone === 'brand' ? org.brandColor : tone === 'muted' ? colors.muted : colors[tone];
   return (
-    <View style={{ backgroundColor: `${c}22`, borderColor: `${c}33`, borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, alignSelf: 'flex-start' }}>
-      <Text style={{ color: c, fontSize: 12, fontWeight: '700' }}>{text}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: `${c}1c`, borderColor: `${c}40`, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, alignSelf: 'flex-start' }}>
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c, shadowColor: c, shadowOpacity: 0.8, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } }} />
+      <Text style={{ color: c, fontSize: 12, fontWeight: '800' }}>{text}</Text>
     </View>
   );
 }
@@ -158,8 +198,13 @@ export function TypeTag({ name, colour }: { name: string; colour: string }) {
   );
 }
 
-export function Empty({ text }: { text: string }) {
-  return <Text style={{ color: colors.muted, textAlign: 'center', padding: 32 }}>{text}</Text>;
+export function Empty({ text, icon = 'sparkles-outline' }: { text: string; icon?: IconName }) {
+  return (
+    <View style={{ alignItems: 'center', padding: 32, gap: 12 }}>
+      <Icon name={icon} size={24} bubble={[accents.violet, accents.sky]} glow />
+      <Text style={{ color: colors.muted, textAlign: 'center' }}>{text}</Text>
+    </View>
+  );
 }
 
 export function Banner({ text, tone = 'danger' }: { text: string; tone?: 'danger' | 'warn' | 'ok' }) {

@@ -13,6 +13,7 @@ import { parseRpcError, shiftRpc } from "@/lib/shift-rpc";
 import { supabase } from "@/lib/supabase/client";
 import { subscribeToTable } from "@/lib/supabase/realtime";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 export type RequestStatus = "pending" | "approved" | "declined" | "withdrawn" | "cancelled";
 
@@ -147,7 +148,7 @@ export function DecideButtons({ r, onDone, size = "sm" }: { r: ShiftRequest; onD
   const who = r.caregivers?.name ?? "the staff member";
 
   async function decide(approve: boolean) {
-    if (approve && r.funding?.over && !window.confirm(`This shift goes over ${r.clients?.first_name ?? "the client"}'s remaining funding. Approve it anyway?`)) return;
+    if (approve && r.funding?.over && !await askConfirm(`This shift goes over ${r.clients?.first_name ?? "the client"}'s remaining funding. Approve it anyway?`)) return;
     setBusy(true);
     try {
       const id = await shiftRpc.decideRequest(r.id, approve, approve ? null : reason);

@@ -11,6 +11,7 @@ import { useShiftTypes } from "@/hooks/use-shift-types";
 import { useToast } from "@/hooks/use-toast";
 import type { ShiftType } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 const PALETTE = ["#0EA5E9", "#EC4899", "#10B981", "#F59E0B", "#8B5CF6", "#EF4444", "#14B8A6", "#64748B"];
 type Draft = { name: string; colour: string; externalId: string; sleepover: boolean };
@@ -94,7 +95,7 @@ export function ShiftTypesCard({ canEdit }: { canEdit: boolean }) {
               )}
               {canEdit && !t.isDefault && !t.isSystem && (
                 <Button size="icon" variant="ghost" aria-label={`Archive ${t.name}`} disabled={busy}
-                  onClick={() => window.confirm(`Archive "${t.name}"? Existing shifts keep it; it won't be offered for new shifts. You can restore it later.`) && run("Type archived", () => archive(t.id))}>
+                  onClick={async () => await askConfirm(`Archive "${t.name}"? Existing shifts keep it; it won't be offered for new shifts. You can restore it later.`) && run("Type archived", () => archive(t.id))}>
                   <Archive className="h-4 w-4" />
                 </Button>
               )}

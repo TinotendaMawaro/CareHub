@@ -17,6 +17,7 @@ import { subscribeToTable } from "@/lib/supabase/realtime";
 import { formatTime, formatWhen, isoToZonedInput, money, zonedToIso } from "@/lib/format";
 import { TRIP_KINDS, parseRpcError, shiftRpc, type ShiftTravel } from "@/lib/shift-rpc";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 const BUCKET = "shift-files";
 const MAX_BYTES = 15 * 1024 * 1024;
@@ -263,7 +264,7 @@ export function ShiftTrips({ shiftId, tz, editable }: { shiftId: string; tz: str
                 </p>
               </div>
               {editable && (
-                <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" aria-label="Remove trip" disabled={busy} onClick={() => window.confirm("Remove this trip?") && void run("Trip removed", async () => { await shiftRpc.deleteTrip(r.id); await reload(); })}><Trash2 className="h-3.5 w-3.5" /></Button>
+                <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" aria-label="Remove trip" disabled={busy} onClick={async () => await askConfirm("Remove this trip?") && void run("Trip removed", async () => { await shiftRpc.deleteTrip(r.id); await reload(); })}><Trash2 className="h-3.5 w-3.5" /></Button>
               )}
             </div>
           ))}

@@ -1,6 +1,7 @@
 import type {Metadata} from 'next';
 import './globals.css';
 import { Toaster } from "@/components/ui/toaster"
+import { AskHost } from "@/components/ui/ask";
 import { AuthProvider } from '@/hooks/use-auth';
 import { OrganisationProvider } from '@/hooks/use-organisation';
 
@@ -31,6 +32,7 @@ export default function RootLayout({
           </OrganisationProvider>
         </AuthProvider>
         <Toaster />
+        <AskHost />
       </body>
     </html>
   );

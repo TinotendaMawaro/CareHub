@@ -11,6 +11,7 @@ import { parseRpcError, shiftRpc } from "@/lib/shift-rpc";
 import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { addDays } from "@/lib/week";
+import { askConfirm } from "@/components/ui/ask";
 
 type Part = { start: number; end: number; family: string; item: string; label: string };
 type ClientRef = { id: string; name: string };
@@ -227,7 +228,7 @@ function ClientSplit({ shiftId, client, initial, start, end, family, tz, step, e
           )}
           {dirty && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setParts(initial)}>Undo changes</Button>}
           {initial.length > 0 && !dirty && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => window.confirm(`Bill ${client.name} for the whole shift as one block again?`) && void save([])}>Remove split</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={async () => await askConfirm(`Bill ${client.name} for the whole shift as one block again?`) && void save([])}>Remove split</Button>
           )}
         </div>
       )}

@@ -20,6 +20,7 @@ import { isoToZonedInput } from "@/lib/format";
 import { supabase } from "@/lib/supabase/client";
 import { addDays, dayLabel } from "@/lib/week";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 export const LEAVE_TYPES = ["Annual leave", "Personal/carer's leave", "Sick leave", "Unpaid leave", "Unavailable", "Other"] as const;
 type Status = "Pending" | "Approved" | "Rejected";
@@ -105,7 +106,7 @@ export function LeaveView() {
     await load();
   }
   async function remove(r: Req) {
-    if (!window.confirm(`Delete this leave for ${r.caregivers?.name}?`)) return;
+    if (!await askConfirm(`Delete this leave for ${r.caregivers?.name}?`)) return;
     const { error } = await supabase.from("time_off_requests").delete().eq("id", r.id);
     if (error) return toast({ title: "Could not delete", description: error.message, variant: "destructive" });
     await load();

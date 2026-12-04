@@ -12,6 +12,7 @@ import { useStaffTeams, type StaffTeam } from "@/hooks/use-staff-teams";
 import { useToast } from "@/hooks/use-toast";
 import { initials } from "@/lib/avatar";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 const PALETTE = ["#6366F1", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899", "#14B8A6", "#EF4444", "#64748B"];
 
@@ -51,7 +52,7 @@ export function TeamsCard({ canEdit }: { canEdit: boolean }) {
               onRename={(n) => n.trim() && n.trim() !== t.name && run("Team renamed", () => update(t.id, { name: n }))}
               onColour={(c) => run(null, () => update(t.id, { colour: c }))}
               onToggle={(cg, on) => run(null, () => setMember(t.id, cg, on))}
-              onRemove={() => window.confirm(`Remove the team "${t.name}"? Staff stay as they are; only the group goes.`) && run("Team removed", () => remove(t.id))} />
+              onRemove={async () => await askConfirm(`Remove the team "${t.name}"? Staff stay as they are; only the group goes.`) && run("Team removed", () => remove(t.id))} />
           ))}
         </div>
         {canEdit && !missing && (

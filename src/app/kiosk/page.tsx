@@ -20,6 +20,7 @@ import { parseRpcError } from "@/lib/shift-rpc";
 import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { addDays, dayLabel, mondayOf, weekDays } from "@/lib/week";
+import { askConfirm } from "@/components/ui/ask";
 
 /* A shared screen at a house or facility. Read-only roster for its sites, plus signed notes. */
 
@@ -144,7 +145,7 @@ export default function KioskPage() {
               {full ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
             </Button>
             <Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Sign out"
-              onClick={() => window.confirm("Sign this display out?") && void logout()}><LogOut className="h-5 w-5" /></Button>
+              onClick={async () => await askConfirm("Sign this display out?") && void logout()}><LogOut className="h-5 w-5" /></Button>
           </div>
         </div>
         {/* navigation */}

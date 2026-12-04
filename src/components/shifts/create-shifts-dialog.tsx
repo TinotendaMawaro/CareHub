@@ -25,6 +25,7 @@ import { minWorkers, occurrenceDates, ratioCapacity } from "@/lib/recurrence";
 import { parseRpcError, shiftRpc, type ShiftBlock, type StaffSuggestion } from "@/lib/shift-rpc";
 import { formatTime, money, zonedToIso } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 const BILLING = [
   { id: "standard" as const, icon: Receipt, label: "Worked and billed", hint: "The usual: staff work it, the client is billed" },
@@ -266,7 +267,7 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
     if (freq === "weekly" && weekdays.length === 0) return setError("Pick at least one day of the week.");
     if (dates.length === 0) return setError("That repeat rule produces no dates. Check the end date.");
     if (!office && !family && blocks.some((b) => !b.item_number && !b.support_family)) {
-      if (!window.confirm("Some shifts have no support family or cost code, so they cannot be priced yet. Create them anyway?")) return;
+      if (!await askConfirm("Some shifts have no support family or cost code, so they cannot be priced yet. Create them anyway?")) return;
     }
     setBusy(true);
     try {

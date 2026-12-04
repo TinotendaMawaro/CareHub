@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@/lib/supabase/server";
-import { xeroConfigured } from "@/lib/xero";
+import { getRequestContext, getSupabaseAdmin } from "@/lib/supabase/server";
+import { hasPayrollScopes, xeroConfigured } from "@/lib/xero";
 
 /** GET (office): whether the server has Xero keys, and the connection status. */
 export async function GET(request: NextRequest) {
@@ -8,5 +8,7 @@ export async function GET(request: NextRequest) {
   if (!ctx || !["admin", "manager", "office"].includes(ctx.role)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { data, error } = await ctx.db.rpc("xero_status");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ configured: xeroConfigured(), ...(data as object) });
+  // whether the connection already allows payroll (a reconnect adds it after payroll is switched on)
+  const { data: conn } = await getSupabaseAdmin().from("xero_connection").select("scopes").eq("id", true).maybeSingle();
+  return NextResponse.json({ configured: xeroConfigured(), payroll_scopes: hasPayrollScopes(conn?.scopes), ...(data as object) });
 }

@@ -109,6 +109,29 @@
 }
 
 @layer utilities {
+  /* Modern icons: a touch lighter stroke, glossy coloured tiles and a soft glow. */
+  .lucide { stroke-width: 1.85; }
+  .icon-tile {
+    position: relative; display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center;
+    width: 1.75rem; height: 1.75rem; border-radius: 0.6rem; color: #fff; overflow: hidden;
+    background: linear-gradient(135deg, var(--c), color-mix(in oklab, var(--c) 62%, #000));
+    box-shadow: 0 3px 10px -3px color-mix(in oklab, var(--c) 70%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.35);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+  }
+  .icon-tile::after {
+    content: ""; position: absolute; inset: 0 0 50% 0; pointer-events: none;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.38), rgb(255 255 255 / 0));
+  }
+  .icon-tile-sm { width: 1.4rem; height: 1.4rem; border-radius: 0.5rem; }
+  .icon-tile-active, :hover > .icon-tile {
+    transform: translateY(-1px) scale(1.06);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--c) 18%, transparent), 0 6px 18px -4px color-mix(in oklab, var(--c) 85%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.4);
+  }
+  .icon-glow { color: var(--c); transition: filter 0.25s ease, transform 0.2s ease; }
+  :hover > .icon-glow, .icon-glow-on { filter: drop-shadow(0 0 6px color-mix(in oklab, var(--c) 70%, transparent)); transform: scale(1.08); }
+  /* page titles: the icon beside the heading glows in the brand colour */
+  h1 > svg.lucide { filter: drop-shadow(0 0 10px hsl(var(--primary) / 0.45)); }
+  @media (prefers-reduced-motion: reduce) { .icon-tile, .icon-glow { transition: none; } }
   /* Ambient brand-tinted backdrop behind the dashboard content. */
   .mesh-bg {
     background-color: hsl(var(--background));

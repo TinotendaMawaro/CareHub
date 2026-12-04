@@ -11,6 +11,9 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 
 // Granular scopes: required for Xero apps created from 2 March 2026, accepted by older ones.
 export const XERO_SCOPES = "openid profile email offline_access accounting.invoices accounting.contacts";
+/** Added when payroll is switched on: staff and leave, timesheets, and pay items and calendars. */
+export const XERO_PAYROLL_SCOPES = "payroll.employees payroll.timesheets payroll.settings";
+export const hasPayrollScopes = (scopes: string | null | undefined) => XERO_PAYROLL_SCOPES.split(" ").every((s) => (scopes ?? "").split(" ").includes(s));
 const AUTHORIZE = "https://login.xero.com/identity/connect/authorize";
 const TOKEN = "https://identity.xero.com/connect/token";
 const REVOKE = "https://identity.xero.com/connect/revocation";
@@ -56,14 +59,15 @@ export function newState(): string {
   return randomBytes(24).toString("base64url");
 }
 
-export function authorizeUrl(state: string, redirect: string): string {
+export function authorizeUrl(state: string, redirect: string, payroll = false): string {
   const p = new URLSearchParams({
-    response_type: "code", client_id: process.env.XERO_CLIENT_ID ?? "", redirect_uri: redirect, scope: XERO_SCOPES, state,
+    response_type: "code", client_id: process.env.XERO_CLIENT_ID ?? "", redirect_uri: redirect,
+    scope: payroll ? `${XERO_SCOPES} ${XERO_PAYROLL_SCOPES}` : XERO_SCOPES, state,
   });
   return `${AUTHORIZE}?${p}`;
 }
 
-export type Tokens = { access_token: string; refresh_token: string; expires_in: number };
+export type Tokens = { access_token: string; refresh_token: string; expires_in: number; scope?: string };
 
 async function tokenCall(body: Record<string, string>): Promise<Tokens> {
   const basic = Buffer.from(`${process.env.XERO_CLIENT_ID}:${process.env.XERO_CLIENT_SECRET}`).toString("base64");
@@ -134,10 +138,11 @@ export type ExportRow = {
   invoice_id: string; contact_name: string; email_address: string | null; invoice_number: string; reference: string | null;
   invoice_date: string; due_date: string; inventory_item_code: string | null; description: string; quantity: number | string;
   unit_amount: number | string; account_code: string | null; tax_type: string | null; currency: string | null;
+  xero_contact_id?: string | null;
 };
 
 export type XeroInvoice = {
-  Type: "ACCREC"; Contact: { Name: string; EmailAddress?: string }; InvoiceNumber: string; Reference?: string;
+  Type: "ACCREC"; Contact: { ContactID: string } | { Name: string; EmailAddress?: string }; InvoiceNumber: string; Reference?: string;
   Date: string; DueDate: string; LineAmountTypes: "Exclusive"; Status: "AUTHORISED"; CurrencyCode?: string;
   LineItems: { Description: string; Quantity: number; UnitAmount: number; AccountCode?: string; TaxType?: string }[];
 };
@@ -152,7 +157,9 @@ export function buildInvoices(rows: ExportRow[]): { id: string; invoice: XeroInv
         id: r.invoice_id,
         invoice: {
           Type: "ACCREC",
-          Contact: { Name: r.contact_name.slice(0, 255), ...(r.email_address ? { EmailAddress: r.email_address } : {}) },
+          // a linked contact is used as is; otherwise Xero finds the contact by name or creates it
+          Contact: r.xero_contact_id ? { ContactID: r.xero_contact_id }
+            : { Name: r.contact_name.slice(0, 255), ...(r.email_address ? { EmailAddress: r.email_address } : {}) },
           InvoiceNumber: r.invoice_number,
           ...(r.reference ? { Reference: r.reference.slice(0, 255) } : {}),
           Date: String(r.invoice_date).slice(0, 10),

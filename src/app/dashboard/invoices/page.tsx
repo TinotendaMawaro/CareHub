@@ -19,6 +19,7 @@ import { useOrganisation } from "@/hooks/use-organisation";
 import { formatWhen, money } from "@/lib/format";
 import { parseRpcError } from "@/lib/shift-rpc";
 import { supabase } from "@/lib/supabase/client";
+import { askText } from "@/components/ui/ask";
 
 type Inv = {
   id: string; number: string; status: string; period_start: string; period_end: string; issue_date: string; due_date: string;
@@ -200,8 +201,8 @@ export default function InvoicesPage() {
                       {r.status === "approved" && <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Marked as sent", () => rpc("set_invoice_status", { p_id: r.id, p_status: "sent" }))}>Mark sent</Button>}
                       {["approved", "sent"].includes(r.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Marked as paid", () => rpc("set_invoice_status", { p_id: r.id, p_status: "paid" }))}>Mark paid</Button>}
                       {["draft", "approved", "sent"].includes(r.status) && !r.xero_invoice_id && (
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
-                          const reason = window.prompt("Why is this invoice being voided? Its shifts become available to invoice again.");
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={async () => {
+                          const reason = await askText("Why is this invoice being voided? Its shifts become available to invoice again.");
                           if (reason) void run("Invoice voided", () => rpc("void_invoice", { p_id: r.id, p_reason: reason }));
                         }}>Void</Button>
                       )}

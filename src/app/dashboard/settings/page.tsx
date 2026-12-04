@@ -25,6 +25,7 @@ import { usePayrollSettings } from "@/hooks/use-timesheets";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
 import type { LegalDocument, Organisation } from "@/lib/types";
+import { askConfirm } from "@/components/ui/ask";
 
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
 const TIMEZONES = ["Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane", "Australia/Adelaide", "Australia/Perth", "Australia/Darwin", "Australia/Hobart", "Pacific/Auckland"];
@@ -400,6 +401,16 @@ function SettingsInner() {
           </Card>
           <Card className="mt-4">
             <CardHeader>
+              <CardTitle>Automatic approval</CardTitle>
+              <CardDescription>Shifts where everyone clocked in and out within this many minutes of the roster are approved for you, paying the rostered hours. Shifts with a pending request, unapproved awake time or a missing clock are left for a person. 0 turns it off.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-3">
+              <div><Label htmlFor="auto-approve">Approve when within (minutes)</Label><Input id="auto-approve" type="number" min={0} max={60} disabled={ro} defaultValue={payroll?.autoApproveMinutes} key={`aa${payroll?.autoApproveMinutes}`} onBlur={(e) => void savePayroll({ autoApproveMinutes: Math.min(60, Math.max(0, Math.round(Number(e.target.value) || 0))) }).then((err) => toast(err ? { title: "Could not save", description: err.message, variant: "destructive" } : { title: "Saved" }))} /></div>
+              <p className="self-end text-xs text-muted-foreground sm:col-span-2">{payroll?.autoApproveMinutes ? "On: checked every few minutes once a shift has ended, and marked \"Approved automatically\" in its history." : "Off: every shift is approved by a person."}</p>
+            </CardContent>
+          </Card>
+          <Card className="mt-4">
+            <CardHeader>
               <CardTitle>Overtime and travel</CardTitle>
               <CardDescription>Overtime is tagged per person on a shift (Overtime button on the shift) and paid on top of their hours. Own-car trips are paid back per km with the timesheet; company vehicle trips aren't.</CardDescription>
             </CardHeader>
@@ -475,7 +486,7 @@ function TwoFactorCard() {
   useEffect(() => { void load(); }, []);
 
   async function remove() {
-    if (!factorId || !window.confirm("Turn off two-factor authentication for your account?")) return;
+    if (!factorId || !await askConfirm("Turn off two-factor authentication for your account?")) return;
     const { error } = await supabase.auth.mfa.unenroll({ factorId });
     if (error) return toast({ title: "Could not turn it off", description: error.message, variant: "destructive" });
     toast({ title: "Two-factor authentication is off for your account" });
@@ -533,7 +544,7 @@ function TermsEditor({ canEdit }: { canEdit: boolean }) {
 
   async function publish() {
     if (!editing || !body.trim()) return;
-    if (!window.confirm("Publishing creates a new version. Everyone it applies to will be asked to accept it again. Continue?")) return;
+    if (!await askConfirm("Publishing creates a new version. Everyone it applies to will be asked to accept it again. Continue?")) return;
     const { error } = await supabase.from("legal_documents").insert({ kind: editing.kind, title: editing.title, audience: editing.audience, version: editing.version + 1, body });
     if (error) return toast({ title: "Could not publish", description: error.message, variant: "destructive" });
     toast({ title: "New version published" });

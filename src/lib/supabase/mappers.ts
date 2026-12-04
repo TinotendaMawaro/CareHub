@@ -731,6 +731,7 @@ export function mapPayrollSettings(r: any): PayrollSettings {
     dailyOtHours: r.daily_ot_hours == null ? 10 : num(r.daily_ot_hours),
     weeklyOtHours: r.weekly_ot_hours == null ? 38 : num(r.weekly_ot_hours),
     otFirstHours: r.ot_first_hours == null ? 2 : num(r.ot_first_hours),
+    autoApproveMinutes: r.auto_approve_minutes == null ? 0 : num(r.auto_approve_minutes),
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
   };
@@ -889,6 +890,7 @@ export function toPayrollSettingsRow(d: Partial<PayrollSettings>): Record<string
   if (d.dailyOtHours !== undefined) row.daily_ot_hours = d.dailyOtHours;
   if (d.weeklyOtHours !== undefined) row.weekly_ot_hours = d.weeklyOtHours;
   if (d.otFirstHours !== undefined) row.ot_first_hours = d.otFirstHours;
+  if (d.autoApproveMinutes !== undefined) row.auto_approve_minutes = d.autoApproveMinutes;
   return row;
 }
 

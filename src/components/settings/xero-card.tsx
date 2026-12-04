@@ -7,10 +7,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { apiJson } from "@/lib/api-fetch";
 import { formatWhen } from "@/lib/format";
+import { askConfirm } from "@/components/ui/ask";
 
 export type XeroStatus = {
   configured: boolean; connected: boolean; tenant_name: string | null; connected_at: string | null;
-  last_sync_at: string | null; last_error: string | null; unsynced: number; awaiting_payment: number;
+  last_sync_at: string | null; last_error: string | null; unsynced: number; awaiting_payment: number; payroll_scopes?: boolean;
 };
 
 export function useXeroStatus() {
@@ -70,7 +71,7 @@ export function XeroCard({ isAdmin, tz }: { isAdmin: boolean; tz: string }) {
                 const r = await apiJson<SyncResult>("/api/xero/sync", { method: "POST", body: "{}" });
                 toast({ title: "Synced with Xero", description: describeSync(r) + (r.errors.length ? ` ${r.errors.length} not accepted: ${r.errors[0].invoice}: ${r.errors[0].message}` : "") });
               })}><RefreshCw className="mr-1.5 h-3.5 w-3.5" />Sync now</Button>
-              {isAdmin && <Button size="sm" variant="outline" disabled={busy} onClick={() => window.confirm("Disconnect Xero? Invoices already sent stay linked; new ones won't be sent until you connect again.")
+              {isAdmin && <Button size="sm" variant="outline" disabled={busy} onClick={async () => await askConfirm("Disconnect Xero? Invoices already sent stay linked; new ones won't be sent until you connect again.")
                 && act(async () => { await apiJson("/api/xero/disconnect", { method: "POST", body: "{}" }); toast({ title: "Xero disconnected" }); })}>
                 <Unplug className="mr-1.5 h-3.5 w-3.5" />Disconnect</Button>}
             </div>

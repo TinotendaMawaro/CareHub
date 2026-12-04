@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, Text, View } from 'react-native';
@@ -77,7 +78,7 @@ export function ProfilePhoto({ name }: { name?: string }) {
         )}
       </View>
       <View style={{ position: 'absolute', right: -2, bottom: -2, width: 34, height: 34, borderRadius: 17, backgroundColor: colors.text, borderWidth: 3, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: '#fff', fontSize: 15 }}>{'\u{1F4F7}'}</Text>
+        <Ionicons name="camera" size={16} color="#fff" />
       </View>
     </Pressable>
   );

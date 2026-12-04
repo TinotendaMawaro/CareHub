@@ -11,7 +11,7 @@ type Conn = { tenant_id: string; access_token: string; refresh_token: string; ex
 
 export type SyncResult = { sent: number; linked: number; paid: number; voided: number; errors: { invoice: string; message: string }[] };
 
-async function access(admin: SupabaseClient): Promise<{ token: string; tenant: string }> {
+export async function access(admin: SupabaseClient): Promise<{ token: string; tenant: string }> {
   if (!xeroConfigured()) throw new Error("Xero isn't set up on the server yet (XERO_CLIENT_ID, XERO_CLIENT_SECRET, XERO_TOKEN_KEY).");
   const { data, error } = await admin.from("xero_connection").select("tenant_id, access_token, refresh_token, expires_at").eq("id", true).maybeSingle();
   if (error) throw new Error(error.message);

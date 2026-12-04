@@ -10,6 +10,7 @@ import { useShiftTemplates, type ShiftTemplate } from "@/hooks/use-shift-templat
 import { useShiftTypes } from "@/hooks/use-shift-types";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 const selectCls = "h-9 rounded-md border border-input bg-background px-2 text-sm";
 
@@ -121,7 +122,7 @@ export function ShiftTemplatesDialog({ open, onClose, onUse, onNew }: {
                         <Button size="sm" onClick={() => onUse(t)}>Use</Button>
                         <Button size="icon" variant="ghost" aria-label={`Rename ${t.name}`} onClick={() => setEditing({ id: t.id, name: t.name, description: t.description ?? "" })}><Pencil className="h-4 w-4" /></Button>
                         <Button size="icon" variant="ghost" aria-label={`Delete ${t.name}`} className={cn("text-muted-foreground hover:text-destructive")}
-                          onClick={() => window.confirm(`Delete the template "${t.name}"? Shifts made from it are not affected.`) && void run("Template deleted", () => remove(t.id))}>
+                          onClick={async () => await askConfirm(`Delete the template "${t.name}"? Shifts made from it are not affected.`) && void run("Template deleted", () => remove(t.id))}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </>

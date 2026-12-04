@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
+import { askConfirm } from "@/components/ui/ask";
 
 type Person = { id: string; email: string; first_name: string | null; last_name: string | null; phone: string | null; role: string; active: boolean };
 
@@ -50,7 +51,7 @@ export default function UsersPage() {
 
   async function resetMfa(p: Person) {
     const who = [p.first_name, p.last_name].filter(Boolean).join(" ") || p.email;
-    if (!window.confirm(`Reset two-factor authentication for ${who}? Use this if they lost their phone. They can sign in with just their password until they set it up again.`)) return;
+    if (!await askConfirm(`Reset two-factor authentication for ${who}? Use this if they lost their phone. They can sign in with just their password until they set it up again.`)) return;
     const { data: s } = await supabase.auth.getSession();
     const res = await fetch("/api/staff/reset-mfa", {
       method: "POST",

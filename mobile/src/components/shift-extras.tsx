@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, H1, Input, Label, Muted, Pill, Screen, colors } from '@/components/ui';
@@ -160,7 +161,7 @@ export function InstructionsCard({ text, files }: { text: string | null; files: 
           {files.map((f) => (
             <Pressable key={f.id} onPress={() => void open(f)} accessibilityRole="link" accessibilityLabel={`Open ${f.name}`}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#fff', opacity: opening === f.id ? 0.5 : 1 }}>
-              <Text style={{ fontSize: 18 }}>{f.mime.startsWith('image/') ? '🖼️' : '📄'}</Text>
+              <Ionicons name={f.mime.startsWith('image/') ? 'image' : 'document-text'} size={20} color="#6366f1" />
               <Text style={{ flex: 1, color: colors.text, fontWeight: '600' }} numberOfLines={1}>{f.name}</Text>
               <Muted>{fileSize(f.size_bytes)}</Muted>
             </Pressable>

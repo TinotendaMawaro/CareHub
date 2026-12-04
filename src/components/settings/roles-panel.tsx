@@ -14,6 +14,7 @@ import { initials } from "@/lib/avatar";
 import { PERMISSIONS, ROLE_DESCRIPTION, ROLE_LABEL, ROLES } from "@/lib/roles";
 import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 type Person = { id: string; email: string; first_name: string | null; last_name: string | null; role: AppRole; active: boolean; avatar_url: string | null };
 
@@ -48,7 +49,7 @@ export function RolesPanel() {
 
   async function changeRole(p: Person, role: AppRole) {
     if (role === p.role) return;
-    if (!window.confirm(`Change ${fullName(p)} from ${ROLE_LABEL[p.role]} to ${ROLE_LABEL[role]}?`)) return;
+    if (!await askConfirm(`Change ${fullName(p)} from ${ROLE_LABEL[p.role]} to ${ROLE_LABEL[role]}?`)) return;
     const { error } = await supabase.from("profiles").update({ role }).eq("id", p.id);
     if (error) return toast({ title: "Could not change role", description: error.message, variant: "destructive" });
     toast({ title: `${fullName(p)} is now ${ROLE_LABEL[role]}` });

@@ -49,6 +49,7 @@ export const SHIFT_ACTIONS: Record<string, string> = {
   draft_rostering_off: "Draft rostering turned off",
   client_changed: "Client changed",
   bulk_edited: "Changed in a bulk edit",
+  auto_approved: "Approved automatically (clocked on time)",
   awake_logged: "Awake time logged",
   awake_approved: "Awake time approved",
   awake_declined: "Awake time declined",
@@ -106,7 +107,7 @@ const FIELD: Record<string, string> = {
   draft_rostering: "Draft rostering", handback_enabled: "Staff can hand back shifts", minute_interval: "Time steps (minutes)",
   allow_staff_overlap: "Staff can be double-booked", office_shifts: "Office shifts", low_margin_pct: "Low margin below %",
   loss_margin_pct: "Loss below %", costing_access: "Who sees shift costing", super_percent: "Super %",
-  daily_ot_hours: "Daily overtime after (hours)", weekly_ot_hours: "Weekly overtime after (hours)", ot_first_hours: "Time and a half for (hours)",
+  daily_ot_hours: "Daily overtime after (hours)", weekly_ot_hours: "Weekly overtime after (hours)", ot_first_hours: "Time and a half for (hours)", auto_approve_minutes: "Auto-approve within (minutes)",
   estimate_overtime: "Estimate overtime in costing", kind: "Kind",
 };
 

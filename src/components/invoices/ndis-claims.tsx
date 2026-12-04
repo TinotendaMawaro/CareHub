@@ -16,6 +16,7 @@ import { CLAIM_TYPE_LABEL } from "@/lib/ndis-claims";
 import { parseRpcError } from "@/lib/shift-rpc";
 import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { askText } from "@/components/ui/ask";
 
 type Claimable = {
   invoice_line_id: string; invoice_number: string; client_name: string; ndis_number: string | null; delivered: string;
@@ -195,7 +196,7 @@ export function NdisClaims({ range, tz }: { range: [string, string]; tz: string 
                           <TableCell className="space-x-1 whitespace-nowrap text-right">
                             {l.status === "submitted" && <>
                               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus([l.id], "paid")}><Check className="mr-1 h-3.5 w-3.5" />Paid</Button>
-                              <Button size="sm" variant="ghost" disabled={busy} onClick={() => { const n = window.prompt("What did the portal say? (error message or reason)"); if (n?.trim()) void setStatus([l.id], "rejected", n); }}>
+                              <Button size="sm" variant="ghost" disabled={busy} onClick={async () => { const n = await askText("What did the portal say? (error message or reason)"); if (n?.trim()) void setStatus([l.id], "rejected", n); }}>
                                 <X className="mr-1 h-3.5 w-3.5" />Rejected</Button>
                             </>}
                             {l.status !== "submitted" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus([l.id], "submitted")}>Undo</Button>}

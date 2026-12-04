@@ -11,6 +11,7 @@ import { useOrganisation } from "@/hooks/use-organisation";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/ui/ask";
 
 export type Vehicle = { id: string; rego: string; description: string | null; rego_expiry: string | null; service_due: string | null; active: boolean };
 type Draft = { rego: string; description: string; rego_expiry: string; service_due: string };
@@ -106,7 +107,7 @@ export function FleetCard({ readOnly }: { readOnly: boolean }) {
                     <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Edit ${v.rego}`} disabled={busy}
                       onClick={() => { setEditing(v.id); setDraft({ rego: v.rego, description: v.description ?? "", rego_expiry: v.rego_expiry ?? "", service_due: v.service_due ?? "" }); }}><Pencil className="h-4 w-4" /></Button>
                     <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Remove ${v.rego}`} disabled={busy}
-                      onClick={() => window.confirm(`Remove ${v.rego} from the fleet? Past trips keep it.`) && run(`${v.rego} removed`, async () => {
+                      onClick={async () => await askConfirm(`Remove ${v.rego} from the fleet? Past trips keep it.`) && run(`${v.rego} removed`, async () => {
                         const { error } = await supabase.from("vehicles").update({ active: false }).eq("id", v.id);
                         if (error) throw new Error(error.message);
                       })}><Trash2 className="h-4 w-4" /></Button>

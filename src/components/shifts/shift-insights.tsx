@@ -10,6 +10,7 @@ import { supabase } from "@/lib/supabase/client";
 import { formatTime, formatWhen, isoToZonedInput, zonedToIso } from "@/lib/format";
 import { parseRpcError, shiftRpc, type AwakePeriod, type ShiftOverlap } from "@/lib/shift-rpc";
 import { cn } from "@/lib/utils";
+import { askConfirm, askText } from "@/components/ui/ask";
 
 type Person = { id: string; name: string };
 
@@ -117,7 +118,7 @@ export function AwakePanel({
                 {a.status === "pending" && <>
                   <Button size="sm" variant="outline" className="h-7" disabled={busy} onClick={() => act("Approved", () => shiftRpc.decideAwake(a.id, true))}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>
                   <Button size="sm" variant="ghost" className="h-7" disabled={busy}
-                    onClick={() => { const n = window.prompt("Why is it declined? (the staff member is told)"); if (n !== null) void act("Declined", () => shiftRpc.decideAwake(a.id, false, n)); }}>
+                    onClick={async () => { const n = await askText("Why is it declined? (the staff member is told)"); if (n !== null) void act("Declined", () => shiftRpc.decideAwake(a.id, false, n)); }}>
                     <X className="mr-1 h-3.5 w-3.5" />Decline
                   </Button>
                 </>}
@@ -127,7 +128,7 @@ export function AwakePanel({
                   </Button>
                 )}
                 <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Remove awake time" disabled={busy}
-                  onClick={() => window.confirm("Remove this awake time?") && act("Removed", () => shiftRpc.removeAwake(a.id))}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  onClick={async () => await askConfirm("Remove this awake time?") && act("Removed", () => shiftRpc.removeAwake(a.id))}><Trash2 className="h-3.5 w-3.5" /></Button>
               </span>
             )}
           </div>

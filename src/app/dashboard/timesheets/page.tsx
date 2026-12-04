@@ -13,6 +13,7 @@ import { useCaregivers } from "@/hooks/use-caregivers";
 import { usePayPeriods, useTimesheets, usePeriodTotals } from "@/hooks/use-timesheets";
 import { useToast } from "@/hooks/use-toast";
 import { money } from "@/lib/format";
+import { askConfirm, askText } from "@/components/ui/ask";
 
 const STATUS_STYLE: Record<string, string> = {
   draft: "bg-slate-100 text-slate-700",
@@ -62,7 +63,7 @@ export default function TimesheetsPage() {
 
   async function onApprove(id: string) {
     const t = totals[id];
-    const alsoShifts = (t?.pendingShifts ?? 0) > 0 && window.confirm(
+    const alsoShifts = (t?.pendingShifts ?? 0) > 0 && await askConfirm(
       `${t.pendingShifts} completed shift(s) are not approved yet. Approve them with this timesheet?`
     );
     if ((t?.pendingShifts ?? 0) > 0 && !alsoShifts) return;
@@ -70,7 +71,7 @@ export default function TimesheetsPage() {
   }
 
   async function onReject(id: string) {
-    const reason = window.prompt("What does the worker need to fix?");
+    const reason = await askText("What does the worker need to fix?");
     if (!reason) return;
     await run(id, "Timesheet sent back", () => reject(id, reason));
   }

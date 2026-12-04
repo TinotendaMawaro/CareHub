@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
       tenant_id: tenant.tenantId, tenant_name: tenant.tenantName,
       access_token: seal(t.access_token), refresh_token: seal(t.refresh_token),
       expires_at: new Date(Date.now() + t.expires_in * 1000).toISOString(),
-      connected_by: row.pending_by, connected_at: new Date().toISOString(), last_error: null,
+      connected_by: row.pending_by, connected_at: new Date().toISOString(), last_error: null, scopes: t.scope ?? null,
     }).eq("id", true);
     if (error) throw new Error(error.message);
     return back("connected");

@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Location from 'expo-location';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
@@ -309,7 +310,7 @@ export default function ShiftScreen() {
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, opacity: taskBusy === t.id ? 0.5 : 1 }}
                 >
                   <View style={{ width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: t.done_at ? colors.ok : colors.muted, backgroundColor: t.done_at ? colors.ok : '#fff', alignItems: 'center', justifyContent: 'center' }}>
-                    {t.done_at && <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>✓</Text>}
+                    {t.done_at && <Ionicons name="checkmark" size={16} color="#fff" />}
                   </View>
                   <Text style={{ flex: 1, color: colors.text, textDecorationLine: t.done_at ? 'line-through' : 'none' }}>{t.label}</Text>
                   {t.mandatory && !t.done_at && <Pill text="Required" tone="warn" />}

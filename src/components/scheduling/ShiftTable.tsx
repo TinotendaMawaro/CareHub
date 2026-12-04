@@ -105,6 +105,8 @@ import { findClashes, findWorkerSuggestions, publishShift, sendSmsToWorker, type
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { downloadCsv } from "@/lib/csv";
 import { cn } from "@/lib/utils";
+import { useOrganisation } from "@/hooks/use-organisation";
+import { formatTime as formatInTz, isoToZonedInput } from "@/lib/format";
 
 const localizer = dateFnsLocalizer({
   format,
@@ -211,7 +213,7 @@ function loadColumns(): ColumnDef[] {
 }
 
 /** Ends on a later calendar day than it starts (overnight / sleepover). */
-const endsNextDay = (s: Shift) => new Date(s.endTime).toDateString() !== new Date(s.startTime).toDateString();
+const endsNextDay = (s: Shift) => orgDay(s.endTime) !== orgDay(s.startTime);
 
 function Tracker({ on, warn, icon: Icon, label, children }: { on: boolean; warn?: boolean; icon: React.ElementType; label: string; children?: React.ReactNode }) {
   return (
@@ -251,11 +253,13 @@ function isLocked(shift: Shift) {
   return shift.status === "Completed" || !!shift.approvedAt;
 }
 
+// Times show in the organisation's timezone, never the viewer's browser: a Sydney shift at 22:00 reads
+// 22:00 for an office anywhere. Set from the organisation on each render of the table.
+let ORG_TZ = "Australia/Sydney";
 function formatTime(iso?: string) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return iso ? formatInTz(iso, ORG_TZ) : "";
 }
+const orgDay = (iso: string) => isoToZonedInput(iso, ORG_TZ).slice(0, 10);
 
 function shiftHours(shift: Shift): number {
   const s = new Date(shift.startTime);
@@ -303,6 +307,8 @@ export default function ShiftTable({
   onBulkDelete,
   onBulkPublish,
 }: ShiftTableProps) {
+  const { org } = useOrganisation();
+  ORG_TZ = org.timezone || ORG_TZ;
   const router = useRouter();
   const { user } = useAuth();
 
@@ -631,8 +637,8 @@ export default function ShiftTable({
   const calendarEvents = filtered.map((s) => ({
     id: s.id,
     title: `${s.clientName ?? "Unknown"} - ${s.caregiverName ?? "Unassigned"}`,
-    start: new Date(`${s.date}T${formatTime(s.startTime) || "00:00"}`),
-    end: new Date(`${s.date}T${formatTime(s.endTime) || "23:59"}`),
+    start: new Date(isoToZonedInput(s.startTime, ORG_TZ)),
+    end: new Date(isoToZonedInput(s.endTime, ORG_TZ)),
     resource: s,
   }));
 
@@ -743,7 +749,7 @@ export default function ShiftTable({
         return (
           <span className="flex flex-col tabular-nums">
             <span className="flex items-center gap-1">{endsNextDay(shift) && <Moon className="h-3 w-3 text-violet-500" aria-label="Next day" />}{formatTime(shift.endTime)}</span>
-            {endsNextDay(shift) && <span className="text-[11px] text-muted-foreground">{format(new Date(shift.endTime), "EEE d MMM")}</span>}
+            {endsNextDay(shift) && <span className="text-[11px] text-muted-foreground">{format(parseISO(orgDay(shift.endTime)), "EEE d MMM")}</span>}
             {shift.clockOutTime && (
               <span title="Clocked out" className="mt-0.5 inline-flex w-fit items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 text-[11px] text-emerald-700">
                 <LogOut className="h-3 w-3" />{formatTime(new Date(shift.clockOutTime).toISOString())}

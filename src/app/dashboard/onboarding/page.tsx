@@ -12,6 +12,7 @@ import { useClients } from "@/hooks/use-clients";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
 import type { OnboardingTask } from "@/lib/types";
+import { askText } from "@/components/ui/ask";
 
 const mapTask = (r: any): OnboardingTask => ({
   id: r.id, subjectType: r.subject_type, profileId: r.profile_id ?? undefined, clientId: r.client_id ?? undefined,
@@ -58,7 +59,7 @@ export default function OnboardingPage() {
   }
 
   async function review(id: string, approve: boolean) {
-    const note = approve ? null : window.prompt("What needs fixing?");
+    const note = approve ? null : await askText("What needs fixing?");
     if (!approve && !note) return;
     const { error } = await supabase.rpc("review_onboarding_task", { p_task: id, p_approve: approve, p_note: note });
     if (error) return fail("Could not review", error);

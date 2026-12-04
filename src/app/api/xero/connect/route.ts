@@ -13,9 +13,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Xero isn't set up on the server yet. Add XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_TOKEN_KEY in Vercel." }, { status: 503 });
   }
   const state = newState();
-  const { error } = await getSupabaseAdmin().from("xero_connection").upsert({
+  const admin = getSupabaseAdmin();
+  const { data: settings } = await admin.from("xero_settings").select("payroll_enabled").eq("id", true).maybeSingle();
+  const { error } = await admin.from("xero_connection").upsert({
     id: true, pending_state: state, pending_by: ctx.user.id, pending_state_expires: new Date(Date.now() + 10 * 60_000).toISOString(),
   });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ url: authorizeUrl(state, redirectUri(request.nextUrl.origin)) });
+  return NextResponse.json({ url: authorizeUrl(state, redirectUri(request.nextUrl.origin), !!settings?.payroll_enabled) });
 }

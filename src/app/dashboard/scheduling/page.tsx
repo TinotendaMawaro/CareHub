@@ -14,6 +14,7 @@ import { useNavCounts } from "@/hooks/use-nav-counts";
 import { useToast } from "@/hooks/use-toast";
 import { parseRpcError, shiftRpc } from "@/lib/shift-rpc";
 import type { Shift } from "@/lib/types";
+import { askConfirm } from "@/components/ui/ask";
 
 export default function SchedulingPage() {
   return (
@@ -54,7 +55,7 @@ function SchedulingInner() {
         await shiftRpc.approve(s.id);
       } catch (e) {
         const { code, message } = parseRpcError(e);
-        if ((code === "not_complete" || code === "not_clocked") && window.confirm(`${message}\n\nApprove using the scheduled times instead?`)) {
+        if ((code === "not_complete" || code === "not_clocked") && await askConfirm(`${message}\n\nApprove using the scheduled times instead?`)) {
           await shiftRpc.approve(s.id, true);
         } else throw e;
       }
@@ -118,8 +119,8 @@ function SchedulingInner() {
               }
             })}
             onBulkCancel={(ids, c) => act("Shifts cancelled", () => shiftRpc.cancel(ids, c.reason, c.by, { ndisReason: c.ndisReason, notify: c.notify }))}
-            onBulkDelete={(ids) => {
-              if (!window.confirm(`Delete ${ids.length} shift(s)? Started or approved shifts are kept.`)) return;
+            onBulkDelete={async (ids) => {
+              if (!await askConfirm(`Delete ${ids.length} shift(s)? Started or approved shifts are kept.`)) return;
               void act("Shifts deleted", async () => { for (const id of ids) await shiftRpc.remove(id); });
             }}
             onBulkPublish={(ids) => act("Offered to staff", async () => { for (const id of ids) await shiftRpc.publish(id); })}

@@ -20,6 +20,7 @@ import { useClients } from "@/hooks/use-clients";
 import { useCaregivers } from "@/hooks/use-caregivers";
 import type { Client } from "@/lib/types";
 import { ageFrom } from "@/lib/age";
+import { askConfirm } from "@/components/ui/ask";
 
 export default function ClientsPage() {
   const { clients, loading, error, success, addClient, updateClient, deleteClient } = useClients();
@@ -110,7 +111,7 @@ export default function ClientsPage() {
   };
 
   const handleDeleteClient = async (clientId: string) => {
-    if (confirm("Are you sure you want to delete this client?")) {
+    if (await askConfirm("Are you sure you want to delete this client?")) {
       await deleteClient(clientId);
     }
   };

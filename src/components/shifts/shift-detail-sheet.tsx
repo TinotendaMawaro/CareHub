@@ -37,6 +37,7 @@ import { findWorkerSuggestions, type WorkerSuggestion } from "@/lib/shiftApi";
 import { initials } from "@/lib/avatar";
 import { cn } from "@/lib/utils";
 import { SHIFT_ACTIONS } from "@/lib/activity";
+import { askConfirm, askText } from "@/components/ui/ask";
 
 const selectCls =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -315,7 +316,7 @@ export default function ShiftDetailSheet({
                         variant="outline"
                         disabled={busy}
                         className="text-destructive hover:text-destructive"
-                        onClick={() => window.confirm(inSeries && scope !== "this" ? "Delete these shifts?" : "Delete this shift?") && run("Deleted", async () => { await shiftRpc.remove(shift.id, scope); onClose(); })}
+                        onClick={async () => await askConfirm(inSeries && scope !== "this" ? "Delete these shifts?" : "Delete this shift?") && run("Deleted", async () => { await shiftRpc.remove(shift.id, scope); onClose(); })}
                       >
                         <Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete{inSeries && scope !== "this" ? ` (${scope === "all" ? "whole series" : "this and following"})` : ""}
                       </Button>
@@ -339,7 +340,7 @@ export default function ShiftDetailSheet({
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />Published{shift.published_at ? ` ${formatWhen(shift.published_at, tz)}` : ""}. Staff can see it.
                   <button type="button" className="ml-auto font-medium text-primary hover:underline disabled:opacity-50" disabled={busy}
-                    onClick={() => window.confirm("Take this shift back to draft? Staff on it are told it's being changed, and it disappears from their app until you publish again.")
+                    onClick={async () => await askConfirm("Take this shift back to draft? Staff on it are told it's being changed, and it disappears from their app until you publish again.")
                       && run("Back to draft", () => shiftRpc.unpublishRoster([shift.id]))}>Back to draft</button>
                 </div>
               )}
@@ -794,13 +795,13 @@ export default function ShiftDetailSheet({
                         try { await shiftRpc.approve(shift.id); }
                         catch (e) {
                           const { code, message } = parseRpcError(e);
-                          if ((code === "not_complete" || code === "not_clocked") && window.confirm(`${message}\n\nApprove using the scheduled times instead?`)) await shiftRpc.approve(shift.id, true);
+                          if ((code === "not_complete" || code === "not_clocked") && await askConfirm(`${message}\n\nApprove using the scheduled times instead?`)) await shiftRpc.approve(shift.id, true);
                           else throw e;
                         }
                       })}><Check className="mr-1 h-4 w-4" />Approve</Button>
                       {shift.status === "Completed" && (
-                        <Button variant="outline" disabled={busy} onClick={() => {
-                          const r = window.prompt("What needs fixing?");
+                        <Button variant="outline" disabled={busy} onClick={async () => {
+                          const r = await askText("What needs fixing?");
                           if (r) void run("Sent back to staff", () => shiftRpc.reject(shift.id, r));
                         }}><X className="mr-1 h-4 w-4" />Send back</Button>
                       )}

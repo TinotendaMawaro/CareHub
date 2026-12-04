@@ -2194,3 +2194,80 @@ describe('NDIS bulk claims and the Xero connection', () => {
     assert.deepEqual({ ...after }, { status: 'void', void_reason: 'Voided in Xero', synced: true });
   });
 });
+
+describe('Xero payroll, links, account codes and auto-approval', () => {
+  test('a timesheet breaks into units per day per pay category, by the same rules as pay', async () => {
+    await db.query(`select public.ensure_pay_periods('2039-02-20'::date, '2039-04-10'::date)`);
+    const pp = await one(`select id, period_start::text, period_end::text from public.pay_periods where date '2039-03-07' between period_start and period_end`);
+    await rpc(U.office, 'ensure_timesheets', [pp.id]);
+    const ts = (await one(`select id from public.timesheets where pay_period_id = $1 and caregiver_id = $2`, [pp.id, CG.w2])).id;
+    const mk = async (date, from, to) => (await create({ client_ids: [CL[1]], worker_ids: [CG.w2], date, support_family: 'community', blocks: [{ start_time: from, end_time: to }] })).shift_ids[0];
+    const a = await mk('2039-03-07', '17:00', '21:00'); // weekday: 3 h day + 1 h evening
+    const b = await mk('2039-03-08', '09:00', '11:00'); // tagged overtime: all overtime
+    const c = await mk('2039-03-09', '09:00', '10:00'); // not approved: left out
+    for (const [s, d, f, t] of [[a, '2039-03-07', '17:00', '21:00'], [b, '2039-03-08', '09:00', '11:00'], [c, '2039-03-09', '09:00', '10:00']]) {
+      await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz, clock_out_time = $3::timestamptz where shift_id = $1`, [s, `${d} ${f}+11`, `${d} ${t}+11`]);
+    }
+    await db.query(`update public.shift_workers set overtime = true where shift_id = $1`, [b]);
+    await rpc(U.office, 'approve_shift', [a]);
+    await rpc(U.office, 'approve_shift', [b]);
+    const units = await as(db, U.office, async () => (await db.query(`select work_date::text d, category, units::float u from public.timesheet_pay_units($1)`, [ts])).rows);
+    assert.deepEqual(units.map((r) => [r.d, r.category, r.u]), [
+      ['2039-03-07', 'weekday_day', 3], ['2039-03-07', 'weekday_evening', 1], ['2039-03-08', 'overtime', 2],
+    ]);
+    await rejects(rpc(U.w2, 'timesheet_pay_units', [ts]), /forbidden/);
+  });
+
+  test('settings and links: admin only, validated, never two records on one Xero id', async () => {
+    await rejects(rpc(U.office, 'save_xero_settings', [{ payroll_enabled: true }]), /forbidden/);
+    await rejects(rpc(U.admin, 'save_xero_settings', [{ earnings_map: { nonsense: 'x' } }]), /unknown pay category/);
+    await rejects(rpc(U.admin, 'save_xero_settings', [{ leave_sync: true }]), /map at least one leave type/);
+    const rate = '11111111-1111-1111-1111-111111111111';
+    await rpc(U.admin, 'save_xero_settings', [{ payroll_enabled: true, earnings_map: { weekday_day: rate }, leave_map: { 'Annual leave': rate }, leave_sync: true }]);
+    const st = await one(`select payroll_enabled, leave_sync, earnings_map->>'weekday_day' r from public.xero_settings`);
+    assert.deepEqual({ ...st }, { payroll_enabled: true, leave_sync: true, r: rate });
+    const emp = '22222222-2222-2222-2222-222222222222';
+    await rejects(rpc(U.admin, 'xero_link', ['employee', CG.w1, 'not-an-id']), /not a Xero id/);
+    await rpc(U.admin, 'xero_link', ['employee', CG.w1, emp]);
+    await rejects(rpc(U.admin, 'xero_link', ['employee', CG.w2, emp]), /already linked to Wendy One/);
+    await rejects(rpc(U.office, 'xero_link', ['contact', CL[0], emp]), /forbidden/);
+    await rpc(U.admin, 'xero_link', ['employee', CG.w1, null]);
+    const log = await q(`select action, label from public.xero_sync_log where kind = 'employee' order by created_at`);
+    assert.deepEqual(log.map((r) => r.action), ['linked', 'unlinked']);
+    await rejects(rpc(U.admin, 'xero_record_timesheet', [CG.w1, 'x', {}]), /permission denied/);
+    await rpc(U.admin, 'save_xero_settings', [{ leave_sync: false, payroll_enabled: false }]);
+  });
+
+  test('account code per support category, falling back to the organisation default', async () => {
+    await rejects(db.query(`update public.support_families set xero_account_code = 'bad code!' where family_key = 'sil'`), /xero_account_check/);
+    await db.query(`update public.support_families set xero_account_code = '210' where family_key = 'community'`);
+    const codes = await q(`select distinct account_code from public.xero_invoice_export where inventory_item_code = 'WD11'`);
+    assert.deepEqual(codes.map((r) => r.account_code), ['210']);
+    await db.query(`update public.support_families set xero_account_code = null where family_key = 'community'`);
+  });
+
+  test('auto-approval: clocked within the threshold is approved at rostered hours; outside it waits', async () => {
+    const mk = async (from) => {
+      const id = (await create({ client_ids: [CL[2]], worker_ids: [CG.w3], date: '2039-05-02', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] })).shift_ids[0];
+      await db.query(`update public.shifts set start_time = now() - interval '3 days' + $2::interval, end_time = now() - interval '3 days' + $2::interval + interval '2 hours' where id = $1`, [id, from]);
+      return id;
+    };
+    const near = await mk('0 hours'), far = await mk('5 hours');
+    await db.query(`update public.shift_workers w set clock_in_time = s.start_time + interval '3 minutes', clock_out_time = s.end_time + interval '4 minutes'
+      from public.shifts s where s.id = w.shift_id and s.id = $1`, [near]);
+    await db.query(`update public.shift_workers w set clock_in_time = s.start_time + interval '20 minutes', clock_out_time = s.end_time
+      from public.shifts s where s.id = w.shift_id and s.id = $1`, [far]);
+    await db.query(`update public.shifts set status = 'Completed' where id = any($1)`, [[near, far]]);
+    assert.equal((await rpc(U.office, 'run_shift_clock')).approved, 0, 'off by default');
+    await db.query(`update public.settings_payroll set auto_approve_minutes = 5`);
+    try {
+      assert.ok((await rpc(U.office, 'run_shift_clock')).approved >= 1);
+      const n = await one(`select s.approved_at is not null ok, w.approved_hours::float h from public.shifts s join public.shift_workers w on w.shift_id = s.id where s.id = $1`, [near]);
+      assert.deepEqual({ ...n }, { ok: true, h: 2 });
+      assert.equal((await one(`select approved_at from public.shifts where id = $1`, [far])).approved_at, null);
+      assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = $1 and action = 'auto_approved'`, [near])).n, 1);
+    } finally {
+      await db.query(`update public.settings_payroll set auto_approve_minutes = 0`);
+    }
+  });
+});

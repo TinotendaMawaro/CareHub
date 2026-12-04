@@ -36,10 +36,17 @@ test("one Xero invoice per CareHub invoice, approved, lines in order", () => {
   ]);
   assert.equal(out.length, 2);
   const a = out[0].invoice;
-  assert.deepEqual([a.Type, a.Status, a.LineAmountTypes, a.Contact.Name, a.Date, a.CurrencyCode], ["ACCREC", "AUTHORISED", "Exclusive", "Cara Client", "2039-02-10", "AUD"]);
+  assert.deepEqual([a.Type, a.Status, a.LineAmountTypes, "Name" in a.Contact && a.Contact.Name, a.Date, a.CurrencyCode], ["ACCREC", "AUTHORISED", "Exclusive", "Cara Client", "2039-02-10", "AUD"]);
   assert.deepEqual(a.LineItems[0], { Description: "07 Feb 09:00-11:00 Weekday (01_011_0107_1_1)", Quantity: 2, UnitAmount: 67.56, AccountCode: "200", TaxType: "EXEMPTOUTPUT" });
-  assert.equal(out[1].invoice.Contact.EmailAddress, undefined);
+  assert.equal("EmailAddress" in out[1].invoice.Contact, false);
   assert.equal(out[1].invoice.Reference, undefined);
+});
+
+test("a linked Xero contact is sent by id, not by name", () => {
+  const [x] = buildInvoices([{ invoice_id: "i", contact_name: "Cara", email_address: "c@x", invoice_number: "INV-9", reference: null, invoice_date: "2039-01-01",
+    due_date: "2039-01-15", inventory_item_code: null, description: "d", quantity: 1, unit_amount: 1, account_code: null, tax_type: null, currency: null,
+    xero_contact_id: "33333333-3333-3333-3333-333333333333" }]);
+  assert.deepEqual(x.invoice.Contact, { ContactID: "33333333-3333-3333-3333-333333333333" });
 });
 
 test("the organisation just authorised is picked, not a practice or an older one", () => {

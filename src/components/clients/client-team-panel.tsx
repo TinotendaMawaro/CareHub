@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { initials } from "@/lib/avatar";
 import { assignWorker, unassignWorker } from "@/lib/shiftApi";
 import { supabase } from "@/lib/supabase/client";
+import { askConfirm } from "@/components/ui/ask";
 
 type Member = { caregiver_id: string; assigned_at: string; caregivers: { name: string; profile_picture_url: string | null } | null };
 type Staff = { id: string; name: string };
@@ -56,8 +57,8 @@ export function ClientTeamPanel({ clientId, clientName }: { clientId: string; cl
 
   async function remove(m: Member) {
     const name = m.caregivers?.name ?? "this staff member";
-    if (!window.confirm(`Remove ${name} from ${clientName}'s team?`)) return;
-    const clear = window.confirm(`Also unassign ${name} from ${clientName}'s future shifts?\n\nOK = unassign them, Cancel = keep their shifts`);
+    if (!await askConfirm(`Remove ${name} from ${clientName}'s team?`)) return;
+    const clear = await askConfirm({ title: `Also unassign ${name} from ${clientName}'s future shifts?`, confirmLabel: "Unassign them", cancelLabel: "Keep their shifts" });
     setBusy(true);
     try {
       await unassignWorker(clientId, m.caregiver_id, clear);

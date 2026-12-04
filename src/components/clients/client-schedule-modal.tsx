@@ -29,6 +29,7 @@ import { refreshOnChange } from '@/lib/supabase/realtime';
 import { mapShift } from '@/lib/supabase/mappers';
 import { useShifts } from "@/hooks/use-shifts";
 import { useToast } from "@/hooks/use-toast";
+import { askConfirm } from "@/components/ui/ask";
 
 interface ClientScheduleModalProps {
   isOpen: boolean;
@@ -147,7 +148,7 @@ export default function ClientScheduleModal({
   };
 
   const handleDeleteShift = async (shiftId: string) => {
-    if (confirm("Are you sure you want to delete this shift?")) {
+    if (await askConfirm("Are you sure you want to delete this shift?")) {
       try {
         await deleteShift(shiftId);
         toast({

@@ -434,6 +434,8 @@ export type PayrollSettings = {
   dailyOtHours: number;
   weeklyOtHours: number;
   otFirstHours: number;
+  /** Approve a shift automatically when everyone clocked in and out within this many minutes of the roster (0 = off). */
+  autoApproveMinutes: number;
   createdAt: Date;
   updatedAt: Date;
 };
