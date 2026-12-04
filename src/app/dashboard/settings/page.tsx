@@ -169,6 +169,15 @@ function SettingsInner() {
               </div>
               <label className="flex items-center gap-2 text-sm"><Checkbox disabled={ro} checked={draft.enforceGeofenceOnEnd} onCheckedChange={(v) => set("enforceGeofenceOnEnd", !!v)} />Also check location when ending a shift</label>
               <label className="flex items-center gap-2 text-sm"><Checkbox disabled={ro} checked={draft.requireNoteOnEnd} onCheckedChange={(v) => set("requireNoteOnEnd", !!v)} />Require a shift note for every client before a shift can be ended</label>
+              <label className="flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50/50 p-3 text-sm dark:border-violet-900 dark:bg-violet-950/20">
+                <Checkbox disabled={ro} checked={draft.autoClockSleepover} onCheckedChange={(v) => set("autoClockSleepover", !!v)} className="mt-0.5" />
+                <span><b>Sleepover auto clock-over</b><br /><span className="text-muted-foreground">
+                  Roster a sleepover as connected shifts for the same client and staff member (evening, sleepover, and optionally the morning after).
+                  Staff clock in once at the start; CareHub clocks them out of one shift and into the next at the rostered changeover, so nobody is woken to tap their phone.
+                  A two-shift sleepover finishes at its rostered end if they forget to clock out; a morning shift always needs a manual clock-out.
+                  Times staff record themselves always win, and anyone finished automatically with notes or tasks outstanding gets a reminder.
+                </span></span>
+              </label>
             </CardContent>
           </Card>
           <Card className="mt-4">

@@ -21,7 +21,7 @@ import { mapTimesheetTotal } from "@/lib/supabase/mappers";
 import { useShifts } from "@/hooks/use-shifts";
 import ShiftTable from "@/components/scheduling/ShiftTable";
 import { useAuth } from "@/hooks/use-auth";
-import { ArrowLeft, CalendarDays } from "lucide-react";
+import { ArrowLeft, CalendarDays, History } from "lucide-react";
 import Link from "next/link";
 import { CategoryField } from "@/components/app/category-field";
 import { Input } from "@/components/ui/input";
@@ -79,7 +79,10 @@ export default function CaregiverProfilePage() {
         <div className="flex items-center gap-2">
           <Badge variant="outline">{caregiver.availability}</Badge>
           <Button variant="outline" size="sm" asChild>
-            <Link href={`/print/calendar?kind=staff&id=${caregiver.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print calendar</Link>
+            <Link href={`/print/calendar?kind=staff&id=${caregiver.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print roster</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/dashboard/activity?entity=staff&id=${caregiver.id}&from=2020-01-01`}><History className="mr-1.5 h-4 w-4" />History</Link>
           </Button>
         </div>
       </div>

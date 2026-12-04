@@ -52,7 +52,15 @@ export type ShiftBlock = {
   support_family?: string | null;
   item_number?: string | null; // explicit cost code; null = resolve from time band
   is_sleepover?: boolean;
+  /** Starts the day after the chosen date (the morning after a sleepover). */
+  next_day?: boolean;
   notes?: string;
+};
+
+export type ActivityFilter = { from?: string; to?: string; entity?: string; entityId?: string; userId?: string; search?: string; before?: number; limit?: number };
+export type ActivityEntry = {
+  id: number; created_at: string; entity: string; entity_id: string | null; action: string; label: string | null; reason: string | null;
+  user_id: string | null; user_name: string; meta: { changes?: Record<string, unknown>; label?: string; staff_id?: string; client_id?: string; [k: string]: unknown } | null; shift_id: string | null;
 };
 
 export type RepeatRule = {
@@ -213,6 +221,13 @@ export const shiftRpc = {
       p_shift: shiftId, p_start: start, p_end: end, p_scope: scope, p_date: date,
     }),
   syncStatuses: () => call<number>("sync_shift_statuses"),
+  /** Sleepover changeovers, then late and no-show statuses. Also runs every 5 minutes on the server. */
+  runShiftClock: () => call<{ changeovers: number; statuses: number }>("run_shift_clock"),
+  useTemplate: (id: string) => call<void>("use_shift_template", { p_id: id }),
+  activityFeed: (f: ActivityFilter = {}) => call<ActivityEntry[]>("activity_feed", {
+    p_from: f.from ?? null, p_to: f.to ?? null, p_entity: f.entity ?? null, p_entity_id: f.entityId ?? null,
+    p_user: f.userId ?? null, p_search: f.search ?? null, p_before: f.before ?? null, p_limit: f.limit ?? 100,
+  }),
   setBillingMode: (ids: string[], mode: "standard" | "cover" | "billing") =>
     call<{ changed: number }>("set_billing_mode", { p_ids: ids, p_mode: mode }),
   planHouse: (p: HousePlanInput) => call<HousePlanResult>("plan_house_roster", { p }),

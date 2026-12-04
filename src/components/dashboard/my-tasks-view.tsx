@@ -44,7 +44,7 @@ export function MyTasksView() {
       setOpen(unfilled);
       setTasks([
         { key: "incidents", title: "Incidents to triage", detail: "Reported and not yet reviewed", count: incidents.count ?? 0, href: "/dashboard/incidents", icon: ShieldAlert, urgent: true },
-        { key: "unfilled", title: "Unassigned shifts", detail: "Next 7 days, still need staff", count: unfilled.length, href: "/dashboard/schedule", icon: CalendarX2, urgent: true },
+        { key: "unfilled", title: "Unassigned shifts", detail: "Next 7 days, still need staff", count: unfilled.length, href: "/dashboard/roster?show=unassigned", icon: CalendarX2, urgent: true },
         { key: "approve", title: "Shifts to approve", detail: "Finished, waiting for approval", count: approve.count ?? 0, href: "/dashboard/approvals", icon: CheckCheck },
         { key: "docs", title: "Documents to review", detail: "Uploaded by staff", count: docs.count ?? 0, href: "/dashboard/documents?filter=pending", icon: FileClock },
         { key: "expiring", title: "Expired or expiring documents", detail: `Within ${EXPIRING_SOON_DAYS} days`, count: expiring.count ?? 0, href: "/dashboard/documents?filter=attention", icon: FileWarning },

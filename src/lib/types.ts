@@ -590,6 +590,8 @@ export type Organisation = {
   handbackToBoard: boolean;
   /** Staff must enter odometer readings for every trip. */
   tripOdometerRequired: boolean;
+  /** Clock staff over between connected sleepover shifts at the rostered changeover. */
+  autoClockSleepover: boolean;
 };
 
 export type EmailNotice = "requests" | "cancellations" | "shifts";

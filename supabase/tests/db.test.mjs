@@ -1845,3 +1845,138 @@ describe('shared living, suggestions, overtime and bonuses, company vehicles', (
 });
 
 async function mk2(p) { return (await rpc(U.office, 'create_shifts', [{ support_family: 'community', ...p }])).shift_ids; }
+
+describe('activity log, shift templates, sleepover auto clock-over', () => {
+  test('every change to people and settings is logged with who and what; nobody can rewrite the log', async () => {
+    await as(db, U.office, () => db.query(`update public.clients set phone = '0400 000 111' where id = $1`, [CL[2]]));
+    const row = await one(`select action, user_id, entity_id, meta from public.activity_log where entity = 'client' order by id desc limit 1`);
+    assert.equal(row.action, 'client_updated');
+    assert.equal(row.user_id, U.office);
+    assert.equal(row.entity_id, CL[2]);
+    assert.equal(row.meta.label, 'Eli Client');
+    assert.deepEqual(Object.keys(row.meta.changes), ['phone']);
+    assert.equal(row.meta.changes.phone[1], '0400 000 111');
+
+    const before = (await one(`select count(*)::int n from public.activity_log`)).n;
+    await db.query(`update public.caregivers set availability = 'On Shift' where id = $1`, [CG.w3]);
+    await db.query(`update public.caregivers set availability = 'Available' where id = $1`, [CG.w3]);
+    await as(db, U.office, () => db.query(`update public.clients set phone = phone where id = $1`, [CL[2]]));
+    assert.equal((await one(`select count(*)::int n from public.activity_log`)).n, before, 'routine status flips and no-op saves are not logged');
+
+    await as(db, U.admin, () => db.query(`update public.shift_types set colour = '#123456' where id = (select id from public.shift_types order by sort limit 1)`));
+    assert.ok(await one(`select 1 from public.activity_log where entity = 'shift_type' and action = 'shift_type_updated' and user_id = $1`, [U.admin]));
+
+    const rows = (await as(db, U.office, () => db.query(`select * from public.activity_feed(p_entity => 'client', p_entity_id => $1)`, [CL[2]]))).rows;
+    assert.equal(rows[0].user_name, 'Olly Office');
+    assert.equal(rows[0].label, 'Eli Client');
+    const found = (await as(db, U.office, () => db.query(`select * from public.activity_feed(p_search => '0400 000 111')`))).rows;
+    assert.ok(found.length >= 1, 'search looks inside the changes');
+    await rejects(as(db, U.w1, () => db.query(`select * from public.activity_feed()`)), /forbidden/);
+    assert.equal((await as(db, U.w1, () => db.query(`select id from public.activity_log`))).rows.length, 0, 'staff cannot read the log');
+
+    // tamper-proof
+    const del = await as(db, U.admin, () => db.query(`delete from public.activity_log where entity = 'client'`));
+    assert.equal(del.affectedRows ?? 0, 0);
+    const upd = await as(db, U.admin, () => db.query(`update public.activity_log set action = 'x' where entity = 'client'`));
+    assert.equal(upd.affectedRows ?? 0, 0);
+    await rejects(as(db, U.office, () => db.query(`insert into public.activity_log (action, entity, user_id) values ('client_deleted', 'client', $1)`, [U.office])), /row-level security/);
+    await rejects(as(db, U.office, () => db.query(`insert into public.activity_log (action, user_id) values ('sms_sent', $1)`, [U.admin])), /row-level security/);
+    await as(db, U.office, () => db.query(`insert into public.activity_log (action, user_id) values ('sms_sent', $1)`, [U.office]));
+  });
+
+  test('shift templates: office only, unique names, usage counted', async () => {
+    const body = { billing: 'standard', client_ids: [CL[0]], worker_ids: [CG.w1], blocks: [{ start_time: '09:00', end_time: '13:00' }] };
+    const t = (await as(db, U.office, () => db.query(`insert into public.shift_templates (name, description, body) values ('Cara weekday morning', 'Community access', $1) returning id, created_by`, [JSON.stringify(body)]))).rows[0];
+    assert.equal(t.created_by, U.office);
+    await rejects(as(db, U.office, () => db.query(`insert into public.shift_templates (name, body) values (' cara WEEKDAY morning', '{}')`)), /shift_templates_name_uq|duplicate/);
+    await rejects(as(db, U.office, () => db.query(`insert into public.shift_templates (name, body) values ('Bad', '[]')`)), /check/);
+    await rejects(as(db, U.w1, () => db.query(`insert into public.shift_templates (name, body) values ('Mine', '{}')`)), /row-level security/);
+    assert.equal((await as(db, U.w1, () => db.query(`select id from public.shift_templates`))).rows.length, 0);
+    await rpc(U.office, 'use_shift_template', [t.id]);
+    await rpc(U.office, 'use_shift_template', [t.id]);
+    await rejects(rpc(U.w1, 'use_shift_template', [t.id]), /forbidden/);
+    assert.equal((await one(`select use_count from public.shift_templates where id = $1`, [t.id])).use_count, 2);
+    assert.equal((await one(`select count(*)::int n from public.activity_log where entity = 'shift_template' and entity_id = $1`, [t.id])).n, 1, 'using a template is not an edit');
+  });
+
+  test('a block can start the next day: evening, sleepover and the morning after in one go', async () => {
+    const ids = await mk2({ client_ids: [CL[2]], worker_ids: [CG.w2], date: '2037-05-04', blocks: [
+      { start_time: '17:00', end_time: '22:00' },
+      { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      { start_time: '06:00', end_time: '09:00', next_day: true },
+    ] });
+    const rows = await q(`select ${local('start_time')} st, ${local('end_time')} en, is_sleepover from public.shifts where id = any ($1) order by start_time`, [ids]);
+    assert.deepEqual(rows.map((r) => [r.st, r.en, r.is_sleepover]), [
+      ['2037-05-04 17:00', '2037-05-04 22:00', false],
+      ['2037-05-04 22:00', '2037-05-05 06:00', true],
+      ['2037-05-05 06:00', '2037-05-05 09:00', false],
+    ]);
+  });
+
+  test('auto clock-over: off by default; hands over through the sleepover; the final morning stays manual', async () => {
+    const T = (await one('select now()::text t')).t;
+    const ids = await mk2({ client_ids: [CL[2]], worker_ids: [CG.w2], date: '2037-06-01', blocks: [
+      { start_time: '17:00', end_time: '22:00' },
+      { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      { start_time: '06:00', end_time: '09:00', next_day: true },
+    ] });
+    const [a, b, c] = (await q(`select id from public.shifts where id = any ($1) order by start_time`, [ids])).map((r) => r.id);
+    // move the chain so it is happening now: evening and sleepover have finished, the morning is under way
+    await db.query(`update public.shifts set start_time = $2::timestamptz - interval '10 hours', end_time = $2::timestamptz - interval '5 hours' where id = $1`, [a, T]);
+    await db.query(`update public.shifts set start_time = $2::timestamptz - interval '5 hours', end_time = $2::timestamptz - interval '1 hour' where id = $1`, [b, T]);
+    await db.query(`update public.shifts set start_time = $2::timestamptz - interval '1 hour', end_time = $2::timestamptz + interval '2 hours' where id = $1`, [c, T]);
+    await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz - interval '10 hours' where shift_id = $1`, [a, T]);
+
+    assert.equal((await rpc(U.office, 'run_shift_clock')).changeovers, 0);
+    assert.equal((await one(`select clock_out_time from public.shift_workers where shift_id = $1`, [a])).clock_out_time, null, 'nothing happens while the setting is off');
+
+    await db.query(`update public.organisation set auto_clock_sleepover = true`);
+    try {
+      const res = await rpc(U.w1, 'run_shift_clock');
+      assert.equal(res.changeovers, 2);
+      const w = await q(`select s.id, w.clock_in_time = s.start_time ins, w.clock_out_time = s.end_time outs, w.clock_out_time is null open,
+                                w.auto_clock_in ai, w.auto_clock_out ao, s.status
+                           from public.shift_workers w join public.shifts s on s.id = w.shift_id where s.id = any ($1) order by s.start_time`, [[a, b, c]]);
+      assert.deepEqual(w.map((x) => [x.ai, x.ao, x.open, x.status]), [
+        [false, true, false, 'Completed'],
+        [true, true, false, 'Completed'],
+        [true, false, true, 'In Progress'],
+      ]);
+      assert.equal(w[0].outs && w[1].ins && w[1].outs && w[2].ins, true, 'changeovers use the rostered times');
+      assert.equal((await one(`select current_shift_id from public.caregivers where id = $1`, [CG.w2])).current_shift_id, c);
+      assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = any ($1) and action like 'auto_clock_%'`, [[a, b, c]])).n, 4);
+      // the morning shift is never closed automatically, even long after it ends
+      await db.query(`update public.shifts set end_time = $2::timestamptz - interval '30 minutes' where id = $1`, [c, T]);
+      await rpc(U.office, 'run_shift_clock');
+      assert.equal((await one(`select clock_out_time from public.shift_workers where shift_id = $1`, [c])).clock_out_time, null);
+
+      // two shifts: the sleepover is finished at its rostered end if the worker forgets, and they are told
+      const ids2 = await mk2({ client_ids: [CL[1]], worker_ids: [CG.w3], date: '2037-06-03', blocks: [
+        { start_time: '17:00', end_time: '22:00' },
+        { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      ] });
+      const [d, e] = (await q(`select id from public.shifts where id = any ($1) order by start_time`, [ids2])).map((r) => r.id);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '14 hours', end_time = $2::timestamptz - interval '9 hours' where id = $1`, [d, T]);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '9 hours', end_time = $2::timestamptz - interval '20 minutes' where id = $1`, [e, T]);
+      await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz - interval '14 hours' where shift_id = $1`, [d, T]);
+      await db.query(`delete from public.notifications where user_id = $1`, [U.w3]);
+      await rpc(U.office, 'run_shift_clock');
+      const fin = await one(`select w.auto_clock_out, w.clock_out_time = s.end_time at_end, s.status from public.shift_workers w join public.shifts s on s.id = w.shift_id where s.id = $1`, [e]);
+      assert.deepEqual({ ...fin }, { auto_clock_out: true, at_end: true, status: 'Completed' });
+      assert.equal((await one(`select title from public.notifications where user_id = $1 order by timestamp desc limit 1`, [U.w3])).title, 'Your sleepover has ended');
+
+      // a worker who clocked out themselves is left alone
+      const ids3 = await mk2({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2037-06-05', blocks: [
+        { start_time: '17:00', end_time: '22:00' }, { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      ] });
+      const [f, g] = (await q(`select id from public.shifts where id = any ($1) order by start_time`, [ids3])).map((r) => r.id);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '8 hours', end_time = $2::timestamptz - interval '3 hours' where id = $1`, [f, T]);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '3 hours', end_time = $2::timestamptz + interval '5 hours' where id = $1`, [g, T]);
+      await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz - interval '8 hours', clock_out_time = $2::timestamptz - interval '3 hours 10 minutes' where shift_id = $1`, [f, T]);
+      await rpc(U.office, 'run_shift_clock');
+      assert.equal((await one(`select clock_in_time from public.shift_workers where shift_id = $1`, [g])).clock_in_time, null);
+    } finally {
+      await db.query(`update public.organisation set auto_clock_sleepover = false`);
+    }
+  });
+});

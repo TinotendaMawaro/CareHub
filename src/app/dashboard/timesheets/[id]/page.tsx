@@ -19,7 +19,7 @@ import { formatWhen, money } from "@/lib/format";
 
 type Line = {
   id: string; start_time: string; end_time: string; status: string; approved_at: string | null;
-  approval_status: string; clientName: string; hours: number | null; pay: number | null; overtime: boolean;
+  approval_status: string; clientName: string; hours: number | null; pay: number | null; overtime: boolean; auto: boolean;
 };
 
 export default function TimesheetDetailPage() {
@@ -41,7 +41,7 @@ export default function TimesheetDetailPage() {
     if (!timesheet || !period) return;
     const { data, error } = await supabase
       .from("shifts")
-      .select("id,start_time,end_time,status,approved_at,approval_status,clients(first_name,last_name),shift_workers!inner(caregiver_id,approved_hours,hours_worked,pay_amount,overtime)")
+      .select("id,start_time,end_time,status,approved_at,approval_status,clients(first_name,last_name),shift_workers!inner(caregiver_id,approved_hours,hours_worked,pay_amount,overtime,auto_clock_in,auto_clock_out)")
       .eq("shift_workers.caregiver_id", timesheet.caregiverId)
       .eq("deleted", false)
       .gte("date", period.periodStart)
@@ -58,7 +58,7 @@ export default function TimesheetDetailPage() {
           id: s.id, start_time: s.start_time, end_time: s.end_time, status: s.status, approved_at: s.approved_at,
           approval_status: s.approval_status,
           clientName: s.clients ? `${s.clients.first_name} ${s.clients.last_name}` : "",
-          hours: w.approved_hours ?? w.hours_worked, pay: w.pay_amount, overtime: !!w.overtime,
+          hours: w.approved_hours ?? w.hours_worked, pay: w.pay_amount, overtime: !!w.overtime, auto: !!(w.auto_clock_in || w.auto_clock_out),
         };
       })
     );
@@ -125,7 +125,7 @@ export default function TimesheetDetailPage() {
               {lines.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell>{formatWhen(l.start_time)}</TableCell>
-                  <TableCell>{l.clientName}{l.overtime && <Badge variant="outline" className="ml-2 h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}</TableCell>
+                  <TableCell>{l.clientName}{l.overtime && <Badge variant="outline" className="ml-2 h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}{l.auto && <Badge variant="outline" className="ml-2 h-5 border-violet-300 px-1.5 text-[10px] text-violet-800" title="Clocked in or out at the rostered sleepover changeover">Auto clock</Badge>}</TableCell>
                   <TableCell><Badge variant="outline">{l.approved_at ? "Approved" : l.status}</Badge></TableCell>
                   <TableCell className="text-right">{l.hours != null ? Number(l.hours).toFixed(2) : "-"}</TableCell>
                   <TableCell className="text-right">{l.pay != null ? money(l.pay) : "-"}</TableCell>

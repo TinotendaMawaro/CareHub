@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 const VIEWS = [
   { id: "live", label: "Live", icon: Activity, blurb: "Real-time view of every shift, staff member and client" },
-  { id: "operations", label: "Operations", icon: BarChart3, blurb: "Trends, utilisation and the overview" },
+  { id: "operations", label: "Operations", icon: BarChart3, blurb: "Trends, utilisation, money and plans" },
   { id: "tasks", label: "My tasks", icon: ListChecks, blurb: "Everything waiting on the office" },
   { id: "leave", label: "Leave", icon: Plane, blurb: "Who is away, what it affects, and requests to decide" },
 ] as const;

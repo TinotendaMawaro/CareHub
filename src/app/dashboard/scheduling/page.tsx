@@ -35,7 +35,7 @@ function SchedulingInner() {
 
   // Move Scheduled -> Late -> No Show as time passes.
   useEffect(() => {
-    void shiftRpc.syncStatuses().catch(() => {});
+    void shiftRpc.runShiftClock().catch(() => {});
   }, []);
 
   /** Run one or more RPCs and report the outcome. The realtime subscription refreshes the table. */
@@ -69,8 +69,8 @@ function SchedulingInner() {
     <>
       <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="font-headline text-2xl font-bold sm:text-3xl">Shifts</h1>
-          <p className="text-muted-foreground">Create, staff, split and approve shifts for clients and staff.</p>
+          <h1 className="font-headline text-2xl font-bold sm:text-3xl">Shift list</h1>
+          <p className="text-muted-foreground">Every shift in one searchable table: bulk-edit, staff, split and export. Use the roster to plan visually.</p>
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
           <Button variant="outline" asChild>
@@ -80,7 +80,7 @@ function SchedulingInner() {
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link href="/dashboard/schedule"><CalendarDays className="mr-2 h-4 w-4" />Calendar</Link>
+            <Link href="/dashboard/roster"><CalendarDays className="mr-2 h-4 w-4" />Roster</Link>
           </Button>
           <Button onClick={() => setCreating(true)}>
             <PlusCircle className="mr-2 h-4 w-4" />New shifts

@@ -183,7 +183,7 @@ export function LeaveView() {
                       <TableCell className="hidden whitespace-nowrap text-sm sm:table-cell">{r.leave_type}</TableCell>
                       <TableCell>
                         {c ? (
-                          <Link href="/dashboard/schedule" className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive hover:underline" title={c.clients.join(", ")}>
+                          <Link href="/dashboard/roster" className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive hover:underline" title={c.clients.join(", ")}>
                             <AlertTriangle className="h-3 w-3" />{c.shifts} shift{c.shifts === 1 ? "" : "s"}
                           </Link>
                         ) : <span className="text-xs text-muted-foreground">None</span>}

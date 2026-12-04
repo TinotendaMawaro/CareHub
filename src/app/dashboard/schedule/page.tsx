@@ -1,13 +1,8 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { RosterBoard } from "@/components/scheduling/roster-board";
-
-export default function CalendarPage() {
-  return (
-    <RosterBoard
-      defaultMode="staff"
-      title="Calendar"
-      description="The week at a glance. Drag shifts between staff or days, click one to edit it, or use + in a cell to add one. Switch to Day to drag out new shifts on a timeline."
-    />
-  );
+/** The calendar is now part of the roster (rows by staff). Old links and bookmarks land there. */
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const sp = await searchParams;
+  const show = sp.tab === "unassigned" ? "&show=unassigned" : "";
+  redirect(`/dashboard/roster?rows=staff${show}`);
 }

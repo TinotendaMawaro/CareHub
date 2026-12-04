@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
-  AlertTriangle, Ban, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Contact, Copy, EyeOff, FilePen, Filter, Gift, HeartHandshake, Home, Hourglass, Lock, Megaphone, Moon,
-  MoreHorizontal, Plus, Printer, Receipt, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
+  AlertTriangle, Ban, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Contact, Copy, EyeOff, FilePen, Filter, Gift, HeartHandshake, Home, Hourglass, Lock, Megaphone, Moon,
+  LayoutTemplate, MoreHorizontal, Plus, Printer, Receipt, Repeat, Scissors, Search, SlidersHorizontal, UserRound, UserX, Users, X,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CopyRosterDialog, PublishDialog, ShiftPreview } from "@/components/scheduling/roster-publish";
 import { HousePlannerDialog } from "@/components/scheduling/house-planner";
+import { ShiftTemplatesDialog } from "@/components/scheduling/shift-templates-dialog";
 import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
 import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import ShiftDetailSheet from "@/components/shifts/shift-detail-sheet";
@@ -104,7 +106,8 @@ type Row = { id: string; name: string; avatar?: string | null; sub?: string; kin
 export function RosterBoard({ defaultMode = "staff", title = "Roster", description }: {
   defaultMode?: ResourceMode; title?: string; description?: string;
 }) {
-  const STORE = `carehub-roster-v1:${title.toLowerCase()}`;
+  const STORE = "carehub-roster-v2";
+  const params = useSearchParams();
   const { org } = useOrganisation();
   const tz = org.timezone;
   const step = org.minuteInterval;
@@ -126,18 +129,34 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
       const saved = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as Partial<ViewState> | null;
       if (saved) setView((v) => ({ ...v, ...saved, filters: { ...EMPTY_FILTERS, ...(saved.filters ?? {}) } }));
     } catch {}
+    // links from the dashboard: ?rows=staff|client|site and ?show=unassigned
+    const rows = params.get("rows");
+    if (rows === "staff" || rows === "client" || rows === "site") setView((v) => ({ ...v, mode: rows }));
+    if (params.get("show") === "unassigned") setView((v) => ({ ...v, filters: { ...v.filters, quick: "open" } }));
     restored.current = true;
-  }, [STORE]);
+    // changeovers, late and no-show statuses are current when the roster opens
+    void shiftRpc.runShiftClock().catch(() => {});
+  }, [STORE]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!restored.current) return;
     try { sessionStorage.setItem(STORE, JSON.stringify(view)); } catch {}
   }, [view, STORE]);
   const set = <K extends keyof ViewState>(k: K, v: ViewState[K]) => setView((s) => ({ ...s, [k]: v }));
+  // Day view hours: kept in this browser across visits and sign-ins.
+  const [dayHours, setDayHoursState] = useState<DayHours>(DEFAULT_DAY_HOURS);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(DAY_HOURS_KEY) ?? "null") as DayHours | null;
+      if (saved && ["fit", "custom", "full"].includes(saved.mode)) setDayHoursState({ ...DEFAULT_DAY_HOURS, ...saved });
+    } catch {}
+  }, []);
+  const setDayHours = (h: DayHours) => { setDayHoursState(h); try { localStorage.setItem(DAY_HOURS_KEY, JSON.stringify(h)); } catch {} };
   const setFilters = (f: Partial<RosterFilters>) => setView((s) => ({ ...s, filters: { ...s.filters, ...f } }));
 
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [create, setCreate] = useState<{ date: string; clientIds?: string[]; workerIds?: string[]; siteId?: string; times?: { start: string; end: string } } | null>(null);
+  const [create, setCreate] = useState<{ date: string; clientIds?: string[]; workerIds?: string[]; siteId?: string; times?: { start: string; end: string }; templateId?: string } | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -335,6 +354,10 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
               <Button variant="outline" size="icon" aria-label="More roster actions"><MoreHorizontal className="h-4 w-4" /></Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-72 p-1.5">
+              <button type="button" onClick={() => setTemplatesOpen(true)} className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted">
+                <LayoutTemplate className="mt-0.5 h-4 w-4 text-primary" />
+                <span><span className="block text-sm font-medium">Shift templates</span><span className="block text-xs text-muted-foreground">Saved setups for shifts you roster again and again</span></span>
+              </button>
               <button type="button" onClick={() => setPlanning(true)} className="flex w-full items-start gap-2.5 rounded-md p-2 text-left hover:bg-muted">
                 <Home className="mt-0.5 h-4 w-4 text-primary" />
                 <span><span className="block text-sm font-medium">Plan a house</span><span className="block text-xs text-muted-foreground">Shared living or respite: billing and care cover in one go</span></span>
@@ -376,6 +399,7 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
           </Popover>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            {view.range === "day" && <DayHoursMenu value={dayHours} onChange={setDayHours} />}
             <Segmented label="Time range" value={view.range} onChange={(v) => set("range", v as RangeKind)}
               options={RANGES.map((r) => ({ id: r.id, label: r.label, title: `${r.label} (${r.key})` }))} />
             {view.range !== "month" && (
@@ -439,7 +463,8 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
               <span className="text-xs text-muted-foreground">{rows.filter((r) => r.kind !== "open").length} {view.mode === "staff" ? "staff" : view.mode === "client" ? "clients" : "sites"}</span>
             </div>
             {view.range === "day" ? (
-              <DayView day={days[0]} today={today} rows={rows} byRow={byRow} tz={tz} step={step} who={who} move={move} onNew={newShift} chip={chipProps} />
+              <DayView day={days[0]} today={today} rows={rows} byRow={byRow} tz={tz} step={step} who={who} move={move} onNew={newShift} chip={chipProps}
+                hoursPref={dayHours} onShowAll={() => setDayHours({ ...dayHours, mode: "full" })} />
             ) : (
               <GridView days={days} today={today} rows={rows} byRow={byRow} mode={view.mode} expand={view.expand} who={who} move={move}
                 onNew={newShift} onDay={(d) => setView((v) => ({ ...v, range: "day", anchor: d }))} anchor={view.anchor} chip={chipProps} visible={visible} />
@@ -492,8 +517,11 @@ export function RosterBoard({ defaultMode = "staff", title = "Roster", descripti
         }} />
       {create && (
         <CreateShiftsDialog key={JSON.stringify(create)} isOpen onClose={() => setCreate(null)}
-          defaults={{ date: create.date, clientIds: create.clientIds, workerIds: create.workerIds, siteId: create.siteId, times: create.times }} />
+          defaults={{ date: create.date, clientIds: create.clientIds, workerIds: create.workerIds, siteId: create.siteId, times: create.times, templateId: create.templateId }} />
       )}
+      <ShiftTemplatesDialog open={templatesOpen} onClose={() => setTemplatesOpen(false)}
+        onUse={(t) => { setTemplatesOpen(false); setCreate({ date: days.includes(today) ? today : days[0], templateId: t.id }); }}
+        onNew={() => { setTemplatesOpen(false); setCreate({ date: days.includes(today) ? today : days[0] }); }} />
     </div>
   );
 }
@@ -546,6 +574,49 @@ function Insight({ label, value, hint, tone, active, onClick }: {
       <p className="mt-0.5 text-xl font-semibold tabular-nums">{value}</p>
       {hint && <p className="truncate text-[11px] text-muted-foreground">{hint}</p>}
     </Comp>
+  );
+}
+
+type DayHours = { mode: "fit" | "custom" | "full"; start: number; end: number };
+const DAY_HOURS_KEY = "carehub-day-hours";
+const DEFAULT_DAY_HOURS: DayHours = { mode: "fit", start: 7 * 60, end: 19 * 60 };
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
+/** Which hours the day timeline shows. */
+function DayHoursMenu({ value, onChange }: { value: DayHours; onChange: (h: DayHours) => void }) {
+  const [start, setStart] = useState(hhmm(value.start));
+  const [end, setEnd] = useState(value.end === 1440 ? "23:59" : hhmm(value.end));
+  useEffect(() => { setStart(hhmm(value.start)); setEnd(value.end === 1440 ? "23:59" : hhmm(value.end)); }, [value.start, value.end]);
+  const s = toMin(start || "00:00"), e = end === "23:59" ? 1440 : toMin(end || "00:00");
+  const bad = !start || !end || e - s < 60;
+  const label = value.mode === "full" ? "24 hours" : value.mode === "custom" ? `${hhmm(value.start)}-${value.end === 1440 ? "24:00" : hhmm(value.end)}` : "Fit to shifts";
+  const opt = (mode: DayHours["mode"], title: string, hint: string) => (
+    <button type="button" role="radio" aria-checked={value.mode === mode} onClick={() => mode === "custom" ? !bad && onChange({ mode, start: s, end: e }) : onChange({ ...value, mode })}
+      className={cn("w-full rounded-md p-2 text-left", value.mode === mode ? "bg-primary/10 ring-1 ring-primary/40" : "hover:bg-muted")}>
+      <span className="block text-sm font-medium">{title}</span><span className="block text-xs text-muted-foreground">{hint}</span>
+    </button>
+  );
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" className="h-9 gap-1.5" aria-label={`Hours shown: ${label}`}><Clock3 className="h-4 w-4" />{label}</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 space-y-1 p-1.5" role="radiogroup" aria-label="Hours shown on the day view">
+        {opt("fit", "Fit to shifts", "07:00 to 19:00, widened to include every shift that day")}
+        {opt("full", "24 hours", "Midnight to midnight")}
+        <div className={cn("rounded-md p-2", value.mode === "custom" && "bg-primary/10 ring-1 ring-primary/40")}>
+          <p className="text-sm font-medium">Your operating hours</p>
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <Input type="time" step={1800} className="h-8" value={start} onChange={(ev) => setStart(ev.target.value)} aria-label="From" />
+            <span className="text-xs text-muted-foreground">to</span>
+            <Input type="time" step={1800} className="h-8" value={end} onChange={(ev) => setEnd(ev.target.value)} aria-label="To" />
+          </div>
+          {bad && <p className="mt-1 text-xs text-destructive">Show at least an hour.</p>}
+          <Button size="sm" className="mt-2 w-full" disabled={bad} onClick={() => onChange({ mode: "custom", start: s, end: e })}>Use these hours</Button>
+          <p className="mt-1.5 text-[11px] text-muted-foreground">Remembered on this browser. Shifts outside these hours are counted, never hidden without a note.</p>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -877,8 +948,9 @@ function RowHeader({ row, count, hours, anchor }: { row: Row; count: number; hou
 const LANE = 46;
 const LANE_COMPACT = 30;
 
-function DayView({ day, today, rows, byRow, tz, step, who, move, onNew, chip }: {
+function DayView({ day, today, rows, byRow, tz, step, who, move, onNew, chip, hoursPref, onShowAll }: {
   day: string; today: string; rows: Row[]; byRow: Map<string, Shift[]>; tz: string; step: number;
+  hoursPref: DayHours; onShowAll: () => void;
   who: (s: Shift, r: Row) => string; move: (s: Shift, from: string, to: string, day: string, times?: { start: string; end: string }) => Promise<void>;
   onNew: (r: Row | null, d: string, times?: { start: string; end: string }) => void; chip: ChipCtx;
 }) {
@@ -890,8 +962,13 @@ function DayView({ day, today, rows, byRow, tz, step, who, move, onNew, chip }: 
   }, [tz, day]);
 
   const all = rows.flatMap((r) => byRow.get(r.id) ?? []);
-  const from = Math.max(0, Math.min(7 * 60, ...all.map((s) => Math.floor(mins(s.startTime) / 60) * 60)));
-  const to = Math.min(24 * 60, Math.max(19 * 60, ...all.map((s) => Math.ceil(Math.min(mins(s.endTime), 1440) / 60) * 60)));
+  // fit: 07:00-19:00 widened to every shift; custom: your hours; full: midnight to midnight
+  const from = hoursPref.mode === "full" ? 0 : hoursPref.mode === "custom" ? hoursPref.start
+    : Math.max(0, Math.min(7 * 60, ...all.map((s) => Math.floor(mins(s.startTime) / 60) * 60)));
+  const to = hoursPref.mode === "full" ? 1440 : hoursPref.mode === "custom" ? hoursPref.end
+    : Math.min(24 * 60, Math.max(19 * 60, ...all.map((s) => Math.ceil(Math.min(mins(s.endTime), 1440) / 60) * 60)));
+  // shifts entirely outside a custom range are called out, never silently hidden
+  const outside = hoursPref.mode === "custom" ? all.filter((s) => mins(s.endTime) <= from || mins(s.startTime) >= to).length : 0;
   const span = Math.max(60, to - from);
   const hours = Array.from({ length: span / 60 + 1 }, (_, i) => from + i * 60);
   const pct = (m: number) => ((Math.min(Math.max(m, from), to) - from) / span) * 100;
@@ -975,6 +1052,13 @@ function DayView({ day, today, rows, byRow, tz, step, who, move, onNew, chip }: 
 
   return (
     <div className="overflow-x-auto">
+      {outside > 0 && (
+        <div className="sticky left-0 flex items-center gap-2 border-b bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+          <EyeOff className="h-3.5 w-3.5" />
+          {outside} shift{outside === 1 ? " is" : "s are"} outside {hhmm(from)}-{to === 1440 ? "24:00" : hhmm(to)} and not shown.
+          <button type="button" className="font-semibold underline-offset-2 hover:underline" onClick={onShowAll}>Show 24 hours</button>
+        </div>
+      )}
       <div className="min-w-[1100px]">
         {/* hour ruler */}
         <div className="flex border-b">

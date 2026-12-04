@@ -34,56 +34,13 @@ import { resolveShiftType, readableOn } from "@/lib/shift-type";
 import { findWorkerSuggestions, type WorkerSuggestion } from "@/lib/shiftApi";
 import { initials } from "@/lib/avatar";
 import { cn } from "@/lib/utils";
+import { SHIFT_ACTIONS } from "@/lib/activity";
 
 const selectCls =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 type Detail = any;
 
-const ACTIONS: Record<string, string> = {
-  shifts_created: "Shift created",
-  rescheduled: "Time changed",
-  shift_split: "Split",
-  shift_details_updated: "Setup changed",
-  shift_cancelled: "Cancelled",
-  shift_rebooked: "Rebooked",
-  shift_approved: "Approved",
-  shift_unapproved: "Approval removed",
-  shift_rejected: "Sent back to staff",
-  times_adjusted: "Recorded times corrected",
-  assigned: "Staff assigned",
-  unassigned: "Staff unassigned",
-  sms_sent: "SMS sent",
-  shift_confirmed: "Staff confirmed",
-  shift_declined: "Staff declined",
-  worker_times_set: "Staff times changed",
-  charge_added: "Charge added",
-  charge_removed: "Charge removed",
-  note_edited: "Progress note corrected",
-  shift_requested: "Requested by staff in the app",
-  travel_billed: "Provider travel billed",
-  billing_split: "Billing split into parts",
-  shift_advertised: "Advertised",
-  advert_interested: "Replied: can do it",
-  advert_declined: "Replied: can't do it",
-  advert_taken: "Took the advertised shift",
-  advert_withdrawn: "Advert withdrawn",
-  split_removed: "Billing split removed",
-  shift_change_approved: "Staff change approved",
-  shift_change_declined: "Staff change declined",
-  shift_request_withdrawn: "Staff withdrew their change request",
-  shift_published: "Published to staff",
-  shift_unpublished: "Taken back to draft",
-  shift_handed_back: "Handed back by staff",
-  shift_listed: "Put on the job board",
-  roster_copied: "Copied from another shift",
-  kiosk_note: "Note from the site display",
-  billing_mode: "Billing changed",
-  house_planned: "Made by the house planner",
-  overtime_on: "Tagged as overtime",
-  overtime_off: "Overtime tag removed",
-  trip_corrected: "Trip distance corrected",
-};
 const BILLING_MODES = [
   { id: "standard", icon: Receipt, title: "Worked and billed", body: "Staff work it and the client is billed." },
   { id: "cover", icon: HeartHandshake, title: "Care cover", body: "Staff work it and are paid. Nobody is billed (the billing shift covers it)." },
@@ -817,7 +774,7 @@ export default function ShiftDetailSheet({
                       return (
                         <li key={h.id} className="text-sm">
                           <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border bg-background" />
-                          <p className="flex items-center gap-1.5 font-medium"><History className="h-3.5 w-3.5 text-muted-foreground" />{ACTIONS[h.action] ?? h.action.replace(/_/g, " ")}</p>
+                          <p className="flex items-center gap-1.5 font-medium"><History className="h-3.5 w-3.5 text-muted-foreground" />{SHIFT_ACTIONS[h.action] ?? h.action.replace(/_/g, " ")}</p>
                           <p className="text-xs text-muted-foreground">{h.who} · {formatWhen(h.created_at, tz)}</p>
                           {fields && <p className="text-xs">Changed: {fields}</p>}
                           {h.action === "kiosk_note" && (

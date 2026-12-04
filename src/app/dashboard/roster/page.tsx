@@ -1,13 +1,16 @@
 "use client";
 
+import { Suspense } from "react";
 import { RosterBoard } from "@/components/scheduling/roster-board";
 
 export default function RosterPage() {
   return (
-    <RosterBoard
-      defaultMode="client"
-      title="Roster"
-      description="Each client's week: who is supporting them and when. Switch to By staff to balance workloads."
-    />
+    <Suspense fallback={null}>
+      <RosterBoard
+        defaultMode="staff"
+        title="Roster"
+        description="Plan the day, week, fortnight or month by staff, client or site. Drag to reassign, drag edges to change times, click a shift to edit it."
+      />
+    </Suspense>
   );
 }

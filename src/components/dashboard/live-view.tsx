@@ -204,7 +204,7 @@ export function LiveView() {
         <Kpi label="Overdue" value={counts.overdue} hint="Past end, still clocked in" tone={counts.overdue ? "bad" : undefined} icon={AlertTriangle} />
         <Kpi label="Upcoming" value={counts.scheduled} hint="Next 12 hours" icon={Clock} />
         <Kpi label="Completed" value={counts.completed} hint="In the last 12 hours" icon={CheckCircle2} />
-        <Kpi label="Vacancies" value={vacancies.length} hint="Shifts still needing staff" tone={vacancies.length ? "warn" : undefined} icon={UserX} href="/dashboard/schedule" />
+        <Kpi label="Unassigned shifts" value={vacancies.length} hint="Still needing staff" tone={vacancies.length ? "warn" : undefined} icon={UserX} href="/dashboard/roster?show=unassigned" />
         <Kpi label="Missed clock in/out" value={missed7} hint="Last 7 days" tone={missed7 ? "bad" : undefined} icon={AlarmClockOff} href="/dashboard/approvals" />
         <Kpi label="Notes outstanding" value={notesOutstanding} hint="Finished, no note yet" tone={notesOutstanding ? "warn" : undefined} icon={NotebookPen} href="/dashboard/shift-note" />
       </div>

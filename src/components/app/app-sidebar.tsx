@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BarChart3, CalendarDays, CalendarRange, CarFront, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
   DollarSign, FileText, FolderOpen, HeartHandshake, Inbox, LayoutDashboard, LogOut, MessageSquare, Receipt,
-  Search, Settings, ShieldAlert, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield,
+  Search, Settings, ShieldAlert, UserCog, UserRound, Users, Wallet, LineChart, Shield, History, ListChecks,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -36,9 +36,8 @@ const SECTIONS: Section[] = [
   {
     id: "scheduling", label: "Scheduling", icon: CalendarRange,
     items: [
-      { href: "/dashboard/scheduling", label: "Shifts", icon: CalendarRange },
-      { href: "/dashboard/schedule", label: "Calendar", icon: CalendarDays },
-      { href: "/dashboard/roster", label: "Roster", icon: Briefcase },
+      { href: "/dashboard/roster", label: "Roster", icon: CalendarDays },
+      { href: "/dashboard/scheduling", label: "Shift list", icon: ListChecks },
       { href: "/dashboard/shift-requests", label: "Shift requests", icon: Inbox, badge: "requests" },
       { href: "/dashboard/approvals", label: "Approvals", icon: CheckCheck, badge: "approvals" },
     ],
@@ -84,6 +83,7 @@ const SECTIONS: Section[] = [
       { href: "/dashboard/settings?tab=roles", label: "Roles & permissions", icon: Shield },
       { href: "/dashboard/settings?tab=security", label: "Security", icon: ShieldAlert },
       { href: "/dashboard/settings?tab=terms", label: "Policies & terms", icon: FileText },
+      { href: "/dashboard/activity", label: "Activity log", icon: History },
     ],
   },
 ];

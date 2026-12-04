@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { HeartHandshake, Plus, Receipt, Sparkles, Trash2, UserPlus } from "lucide-react";
+import { BookmarkPlus, HeartHandshake, LayoutTemplate, Moon, Plus, Receipt, Sparkles, Trash2, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -9,6 +9,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useShiftTemplates, type ShiftTemplate, type TemplateBody } from "@/hooks/use-shift-templates";
 import { useToast } from "@/hooks/use-toast";
 import { useCatalog } from "@/hooks/use-catalog";
 import { useClients } from "@/hooks/use-clients";
@@ -38,6 +40,13 @@ const PRESETS: { label: string; block: ShiftBlock }[] = [
   { label: "Active night 22:00-06:00", block: { start_time: "22:00", end_time: "06:00" } },
 ];
 
+/** A sleepover night as three connected shifts, so the allowance sits only on the sleeping hours. */
+const SLEEPOVER_NIGHT: ShiftBlock[] = [
+  { start_time: "17:00", end_time: "22:00" },
+  { start_time: "22:00", end_time: "06:00", is_sleepover: true },
+  { start_time: "06:00", end_time: "09:00", next_day: true },
+];
+
 const selectCls =
   "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -52,6 +61,8 @@ type Props = {
     /** Start and end ("HH:MM"), e.g. from dragging across the day timeline. */
     times?: { start: string; end: string };
     siteId?: string | null;
+    /** Open with this saved template applied. */
+    templateId?: string;
     /** Set when copying an existing shift: everything below is prefilled and the title says "Copy shift". */
     copy?: {
       siteId?: string | null;
@@ -101,6 +112,53 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
   const [error, setError] = useState<string | null>(null);
   const [billing, setBilling] = useState<"standard" | "cover" | "billing">("standard");
   const [suggested, setSuggested] = useState<StaffSuggestion[] | null>(null);
+  const { templates, save: saveTemplate } = useShiftTemplates(isOpen);
+  const [applied, setApplied] = useState<ShiftTemplate | null>(null);
+  const [tplName, setTplName] = useState("");
+  const [tplDesc, setTplDesc] = useState("");
+  const [tplOpen, setTplOpen] = useState(false);
+
+  // Fill the form from a template. Dates are never part of a template.
+  function applyTemplate(t: ShiftTemplate) {
+    const b = t.body;
+    if (b.billing) setBilling(b.billing);
+    setClientIds((b.clientIds ?? []).filter((id) => clients.some((c) => c.id === id)));
+    setWorkerIds((b.workerIds ?? []).filter((id) => caregivers.some((c) => c.id === id)));
+    setSiteId(b.siteId ?? "");
+    setRatio(b.ratio ?? "1:1");
+    setFamily(b.family ?? "");
+    if (b.blocks?.length) setBlocks(b.blocks.map((x) => ({ ...x })));
+    setGeofence(b.geofence ?? "default");
+    setSetup({ ...EMPTY_SETUP, ...(b.setup ?? {}) });
+    if (b.repeat) {
+      setFreq(b.repeat.freq); setIntervalN(b.repeat.interval || 1); setWeekdays(b.repeat.weekdays ?? []);
+      setEndMode(b.repeat.endMode ?? "count"); setCount(b.repeat.count || 8);
+    }
+    setApplied(t);
+    setTplName(t.name); setTplDesc(t.description ?? "");
+    void shiftRpc.useTemplate(t.id).catch(() => {});
+  }
+  const templateId = defaults?.templateId;
+  useEffect(() => {
+    if (!isOpen || !templateId || applied?.id === templateId) return;
+    const t = templates.find((x) => x.id === templateId);
+    if (t && clients.length) applyTemplate(t);
+  }, [isOpen, templateId, templates, clients.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const currentBody = (): TemplateBody => ({
+    billing, clientIds, workerIds: billing === "billing" ? [] : workerIds, siteId, ratio, family, blocks, geofence, setup,
+    repeat: { freq, interval, weekdays, endMode, count },
+  });
+  async function storeTemplate(overwrite: boolean) {
+    if (!tplName.trim()) return;
+    try {
+      await saveTemplate({ id: overwrite ? applied?.id : undefined, name: tplName, description: tplDesc, body: currentBody() });
+      toast({ title: overwrite ? `Template "${tplName.trim()}" updated` : `Saved as "${tplName.trim()}"`, description: "Find it under Template at the top of New shifts." });
+      setTplOpen(false);
+    } catch (e) {
+      toast({ title: "Could not save the template", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+    }
+  }
 
   // Best fits for the first block, refreshed as the time, clients or picks change.
   const first = blocks[0];
@@ -214,6 +272,18 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
         </DialogHeader>
 
         <div className="grid gap-5">
+          {!copy && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed bg-muted/30 px-3 py-2">
+              <LayoutTemplate className="h-4 w-4 text-primary" />
+              <Label htmlFor="tpl" className="text-sm">Template</Label>
+              <select id="tpl" className={cn(selectCls, "h-8 max-w-xs flex-1 py-1")} value={applied?.id ?? ""}
+                onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); if (t) applyTemplate(t); }}>
+                <option value="">{templates.length ? "Start from a saved template" : "No templates yet"}</option>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.description ? ` - ${t.description}` : ""}</option>)}
+              </select>
+              {applied && <span className="text-xs text-muted-foreground">Filled in from &ldquo;{applied.name}&rdquo;. Changes here don&apos;t touch the template.</span>}
+            </div>
+          )}
           <div role="radiogroup" aria-label="How these shifts are billed" className="grid gap-1.5 sm:grid-cols-3">
             {BILLING.map((b) => (
               <button key={b.id} type="button" role="radio" aria-checked={billing === b.id} title={b.hint} onClick={() => setBilling(b.id)}
@@ -297,6 +367,10 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>Shifts each day</Label>
               <div className="flex flex-wrap gap-1">
+                <Button type="button" size="sm" variant="outline" className="border-violet-300 text-violet-800 dark:text-violet-200" title="Evening 17:00-22:00, sleepover 22:00-06:00, morning 06:00-09:00 the next day. The sleepover allowance applies only to the sleeping hours."
+                  onClick={() => setBlocks(SLEEPOVER_NIGHT.map((b) => ({ ...b })))}>
+                  <Moon className="mr-1 h-3 w-3" />Sleepover night (3 shifts)
+                </Button>
                 {PRESETS.map((p) => (
                   <Button key={p.label} type="button" size="sm" variant="outline" onClick={() => setBlocks((b) => [...b, { ...p.block }])}>
                     <Plus className="mr-1 h-3 w-3" />{p.label}
@@ -317,9 +391,10 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
                     ))}
                   </select>
                 </div>
-                <label className="flex items-end gap-2 pb-2 text-sm md:col-span-2">
-                  <Checkbox checked={!!b.is_sleepover} onCheckedChange={(v) => updateBlock(i, { is_sleepover: !!v })} /> Sleepover
-                </label>
+                <div className="flex flex-col justify-end gap-1 pb-1 text-sm md:col-span-2">
+                  <label className="flex items-center gap-2"><Checkbox checked={!!b.is_sleepover} onCheckedChange={(v) => updateBlock(i, { is_sleepover: !!v })} /> Sleepover</label>
+                  <label className="flex items-center gap-2" title="For the morning after a sleepover"><Checkbox checked={!!b.next_day} onCheckedChange={(v) => updateBlock(i, { next_day: !!v })} /> Starts next day</label>
+                </div>
                 <div className="flex items-end justify-end md:col-span-1">
                   <Button type="button" size="icon" variant="ghost" disabled={blocks.length === 1} onClick={() => setBlocks((bs) => bs.filter((_, idx) => idx !== i))}>
                     <Trash2 className="h-4 w-4" />
@@ -393,7 +468,26 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
         </div>
 
         <DialogFooter className="items-center gap-2 sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
           <Badge variant="secondary">{totalShifts} shift{totalShifts === 1 ? "" : "s"} will be created</Badge>
+          {!copy && (
+            <Popover open={tplOpen} onOpenChange={setTplOpen}>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="sm"><BookmarkPlus className="mr-1 h-4 w-4" />Save as template</Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-80 space-y-2">
+                <p className="text-sm font-semibold">Save this setup</p>
+                <p className="text-xs text-muted-foreground">Clients, staff, times, billing, site, tasks and instructions are saved. Dates are not: you pick them each time.</p>
+                <div><Label htmlFor="tpl-name" className="text-xs">Name</Label><Input id="tpl-name" maxLength={80} value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="e.g. Cara weekday mornings" /></div>
+                <div><Label htmlFor="tpl-desc" className="text-xs">Description (optional)</Label><Input id="tpl-desc" maxLength={300} value={tplDesc} onChange={(e) => setTplDesc(e.target.value)} /></div>
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  {applied && <Button size="sm" variant="outline" disabled={!tplName.trim()} onClick={() => void storeTemplate(true)}>Update &ldquo;{applied.name}&rdquo;</Button>}
+                  <Button size="sm" disabled={!tplName.trim()} onClick={() => void storeTemplate(false)}>{applied ? "Save as new" : "Save template"}</Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+          </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
             <Button onClick={submit} disabled={busy}>{busy ? "Creating..." : "Create shifts"}</Button>
@@ -413,6 +507,7 @@ function BlockLength({ b }: { b: ShiftBlock }) {
   const h = Math.round((mins / 60) * 100) / 100;
   return (
     <p className={"text-xs md:col-span-12 " + (overnight ? "text-violet-700 dark:text-violet-300" : "text-muted-foreground")}>
+      {b.next_day && "Starts the day after the date below. "}
       {overnight ? `Overnight: finishes the next day at ${b.end_time}. ${h} h in total.` : `${h} h.`}
       {!overnight && b.is_sleepover && " Sleepovers usually run overnight, for example 22:00 to 06:00."}
       {h > 16 && " That is a long shift: check the start and end times."}

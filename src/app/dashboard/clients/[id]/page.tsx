@@ -29,7 +29,7 @@ import ShiftTable from "@/components/scheduling/ShiftTable";
 import { ClientServicesCard } from "@/components/clients/client-services-card";
 import { ClientAreaCard } from "@/components/clients/client-area-card";
 import { CategoryField } from "@/components/app/category-field";
-import { ArrowLeft, Plus, Download, CalendarDays } from "lucide-react";
+import { ArrowLeft, Plus, Download, CalendarDays, History } from "lucide-react";
 import Link from "next/link";
 import { downloadCsv } from "@/lib/csv";
 import type { ParticipantPlan, PlanBudget, BudgetSummary, NewExpense, BudgetAdjustment } from "@/lib/types";
@@ -100,7 +100,10 @@ export default function ClientProfilePage() {
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <Button variant="outline" size="sm" asChild>
-            <Link href={`/print/calendar?kind=client&id=${client.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print calendar</Link>
+            <Link href={`/print/calendar?kind=client&id=${client.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print schedule</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/dashboard/activity?entity=client&id=${client.id}&from=2020-01-01`}><History className="mr-1.5 h-4 w-4" />History</Link>
           </Button>
           <Select value={selectedPlanId} onValueChange={setSelectedPlanId}>
             <SelectTrigger className="w-full sm:w-72">
