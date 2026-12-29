@@ -8,7 +8,11 @@ export const metadata: Metadata = {
   title: 'CareHub',
   description: 'A comprehensive solution for managing care services.',
   icons: {
-    icon: '/favicon.svg',
+    icon: [
+      { url: '/favicon.ico', sizes: '16x16 32x32 48x48' },
+      { url: '/favicon.png', type: 'image/png', sizes: '192x192' },
+    ],
+    apple: '/apple-touch-icon.png',
   },
 };
 
