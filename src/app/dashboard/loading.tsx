@@ -39,7 +39,7 @@ export default function DashboardLoading() {
             transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
             className="w-full max-w-md mx-4 p-8 text-center"
           >
-            <CareHubLogoWithText size={56} className="mx-auto mb-6" />
+            <CareHubLogoWithText size={96} className="mx-auto mb-6" />
             <motion.h1
               initial={{ y: 20, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}

@@ -79,7 +79,7 @@ export default function LoginPage() {
           <div className="flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
             <div className="mx-auto w-full max-w-md space-y-6">
               <div className="text-center">
-                <CareHubLogoWithText size={40} className="mx-auto" />
+                <CareHubLogoWithText size={128} className="mx-auto" />
                 <h1 className="mt-6 text-3xl font-bold tracking-tight text-foreground sm:text-4xl font-headline">
                   Welcome to CareHub
                 </h1>

@@ -28,6 +28,8 @@ export default function SignIn() {
             <View style={{ alignItems: 'center', gap: 10, marginBottom: 12 }}>
               {org.logoUrl ? (
                 <Image source={{ uri: org.logoUrl }} style={{ width: 96, height: 96 }} resizeMode="contain" accessibilityLabel={`${org.name} logo`} />
+              ) : org.name === 'CareHub' ? (
+                <Image source={require('../../assets/carehub-logo.png')} style={{ width: 160, height: 108 }} resizeMode="contain" accessibilityLabel="CareHub logo" />
               ) : (
                 <View style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: org.brandColor, alignItems: 'center', justifyContent: 'center', shadowColor: org.brandColor, shadowOpacity: 0.4, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
                   <Text style={{ color: '#fff', fontSize: 32, fontWeight: '800' }}>{org.name.slice(0, 1)}</Text>
