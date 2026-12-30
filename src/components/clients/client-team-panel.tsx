@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useState } from "react";
 import { UserMinus, UserPlus, Users } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -56,8 +57,8 @@ export function ClientTeamPanel({ clientId, clientName }: { clientId: string; cl
 
   async function remove(m: Member) {
     const name = m.caregivers?.name ?? "this staff member";
-    if (!window.confirm(`Remove ${name} from ${clientName}'s team?`)) return;
-    const clear = window.confirm(`Also unassign ${name} from ${clientName}'s future shifts?\n\nOK = unassign them, Cancel = keep their shifts`);
+    if (!(await confirmDialog({ title: `Remove ${name} from ${clientName}'s team?`, confirmLabel: "Remove", destructive: true }))) return;
+    const clear = await confirmDialog({ title: `Also unassign ${name} from ${clientName}'s future shifts?`, confirmLabel: "Unassign", cancelLabel: "Keep their shifts" });
     setBusy(true);
     try {
       await unassignWorker(clientId, m.caregiver_id, clear);

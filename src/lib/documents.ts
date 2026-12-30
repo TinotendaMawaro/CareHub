@@ -1,4 +1,4 @@
-export type DocOwnerKind = "caregiver" | "client" | "organisation";
+export type DocOwnerKind = "caregiver" | "client" | "site" | "organisation";
 export type DocStatus = "pending_review" | "approved" | "rejected";
 export type ExpiryState = "none" | "expired" | "expiring" | "valid";
 
@@ -8,6 +8,7 @@ export type DocumentRow = {
   category: string;
   caregiver_id: string | null;
   client_id: string | null;
+  site_id?: string | null;
   file_path: string;
   file_name: string;
   mime_type: string | null;
@@ -22,6 +23,7 @@ export type DocumentRow = {
   created_at: string;
   caregivers?: { name: string } | null;
   clients?: { first_name: string; last_name: string | null } | null;
+  sites?: { name: string } | null;
 };
 
 /** NDIS-oriented starting lists; "Other" lets people file anything. */
@@ -50,13 +52,14 @@ export const DOC_CATEGORIES: Record<DocOwnerKind, string[]> = {
     "Consent Form",
     "Other",
   ],
+  site: ["Facility", "Evacuation Plan", "House Rules", "Safety Check", "Lease", "Other"],
   organisation: ["Policy", "Procedure", "Form Template", "Insurance", "Registration", "Other"],
 };
 
 export const EXPIRING_SOON_DAYS = 30;
 
-export function ownerKind(d: Pick<DocumentRow, "caregiver_id" | "client_id">): DocOwnerKind {
-  return d.caregiver_id ? "caregiver" : d.client_id ? "client" : "organisation";
+export function ownerKind(d: Pick<DocumentRow, "caregiver_id" | "client_id" | "site_id">): DocOwnerKind {
+  return d.caregiver_id ? "caregiver" : d.client_id ? "client" : d.site_id ? "site" : "organisation";
 }
 
 /** "YYYY-MM-DD" for a Date in the given IANA timezone. */
@@ -93,7 +96,7 @@ export function expiryLabel(expiryYmd: string | null, todayYmd: string): string 
 export function ownerName(d: DocumentRow): string {
   if (d.caregivers) return d.caregivers.name;
   if (d.clients) return [d.clients.first_name, d.clients.last_name].filter(Boolean).join(" ");
-  return "Organisation";
+  return d.sites?.name ?? "Organisation";
 }
 
 export function formatBytes(n: number | null): string {

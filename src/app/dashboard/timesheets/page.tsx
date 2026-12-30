@@ -1,17 +1,23 @@
 "use client";
 
+import { confirmDialog, promptDialog } from "@/components/ui/app-dialogs";
 import { useEffect, useMemo, useState } from "react";
 import { Pager, usePaged } from "@/components/ui/pager";
 import Link from "next/link";
-import { Check, RotateCcw, X } from "lucide-react";
+import { Building2, Check, ChevronDown, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCaregivers } from "@/hooks/use-caregivers";
 import { usePayPeriods, useTimesheets, usePeriodTotals } from "@/hooks/use-timesheets";
+import { useFacilities } from "@/hooks/use-facilities";
 import { useToast } from "@/hooks/use-toast";
+import { plainError } from "@/lib/document-files";
+import { facilityApi, facilityTree } from "@/lib/facilities";
 import { money } from "@/lib/format";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -31,6 +37,18 @@ export default function TimesheetsPage() {
   const { timesheets, loading, ensureForPeriod, approve, reject, reopen } = useTimesheets(undefined, periodId || undefined);
   const { totals, reload } = usePeriodTotals(periodId || undefined);
   const [busy, setBusy] = useState<string | null>(null);
+  const { facilities } = useFacilities();
+  const [sites, setSites] = useState<string[]>([]);
+  const [siteTotals, setSiteTotals] = useState<Map<string, { shifts: number; pending: number; hours: number; pay: number }> | null>(null);
+  useEffect(() => {
+    if (!sites.length || !periodId) { setSiteTotals(null); return; }
+    let live = true;
+    facilityApi.timesheet(periodId, sites).then(
+      (r) => live && setSiteTotals(new Map(r.map((x) => [x.caregiver_id, x]))),
+      (e) => { if (live) { setSites([]); toast({ title: "Could not filter by facility", description: plainError(e), variant: "destructive" }); } },
+    );
+    return () => { live = false; };
+  }, [sites, periodId, timesheets, toast]);
 
   useEffect(() => {
     if (periodId || periods.length === 0) return;
@@ -42,9 +60,9 @@ export default function TimesheetsPage() {
   const period = periods.find((p) => p.id === periodId);
   const nameOf = (id: string) => caregivers.find((c) => c.id === id)?.name ?? "Unknown worker";
   const rows = useMemo(
-    () => [...timesheets].sort((a, b) => nameOf(a.caregiverId).localeCompare(nameOf(b.caregiverId))),
+    () => timesheets.filter((t) => !siteTotals || siteTotals.has(t.caregiverId)).sort((a, b) => nameOf(a.caregiverId).localeCompare(nameOf(b.caregiverId))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timesheets, caregivers]
+    [timesheets, caregivers, siteTotals]
   );
 
   async function run(id: string, label: string, fn: () => Promise<void>) {
@@ -62,15 +80,17 @@ export default function TimesheetsPage() {
 
   async function onApprove(id: string) {
     const t = totals[id];
-    const alsoShifts = (t?.pendingShifts ?? 0) > 0 && window.confirm(
-      `${t.pendingShifts} completed shift(s) are not approved yet. Approve them with this timesheet?`
-    );
+    const alsoShifts = (t?.pendingShifts ?? 0) > 0 && (await confirmDialog({
+      title: "Approve the shifts too?",
+      description: `${t.pendingShifts} completed shift(s) are not approved yet. Approve them with this timesheet?`,
+      confirmLabel: "Approve all",
+    }));
     if ((t?.pendingShifts ?? 0) > 0 && !alsoShifts) return;
     await run(id, "Timesheet approved", () => approve(id, alsoShifts));
   }
 
   async function onReject(id: string) {
-    const reason = window.prompt("What does the worker need to fix?");
+    const reason = await promptDialog({ title: "What does the worker need to fix?", confirmLabel: "Send back" });
     if (!reason) return;
     await run(id, "Timesheet sent back", () => reject(id, reason));
   }
@@ -94,6 +114,19 @@ export default function TimesheetsPage() {
               ))}
             </SelectContent>
           </Select>
+          {facilities.length > 0 && (
+            <Popover>
+              <PopoverTrigger asChild><Button variant="outline" className={sites.length ? "border-primary" : undefined}><Building2 className="mr-1.5 h-4 w-4" />{sites.length ? `${sites.length} facilit${sites.length === 1 ? "y" : "ies"}` : "All facilities"}<ChevronDown className="ml-1.5 h-4 w-4 opacity-60" /></Button></PopoverTrigger>
+              <PopoverContent align="end" className="max-h-80 w-72 overflow-y-auto">
+                {facilityTree(facilities).map((f) => (
+                  <label key={f.id} className={`flex items-center gap-2 py-1.5 text-sm ${f.sub ? "pl-6" : ""}`}>
+                    <Checkbox checked={sites.includes(f.id) || (!!f.parent_id && sites.includes(f.parent_id))} disabled={!!f.parent_id && sites.includes(f.parent_id)} onCheckedChange={(v) => setSites(v ? [...sites, f.id] : sites.filter((x) => x !== f.id))} />{f.name}
+                  </label>
+                ))}
+                {sites.length > 0 && <Button size="sm" variant="ghost" className="mt-1" onClick={() => setSites([])}><X className="mr-1 h-4 w-4" />Show all</Button>}
+              </PopoverContent>
+            </Popover>
+          )}
           <Button
             variant="outline"
             disabled={!periodId}
@@ -107,7 +140,7 @@ export default function TimesheetsPage() {
       <Card>
         <CardHeader>
           <CardTitle>{period ? `${period.periodStart} to ${period.periodEnd}` : "Pay period"}</CardTitle>
-          <CardDescription>{rows.length} timesheet(s)</CardDescription>
+          <CardDescription>{rows.length} timesheet(s){siteTotals && ". Figures below are only for shifts at the chosen facilities. Open a timesheet to approve all of it."}</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
@@ -130,7 +163,9 @@ export default function TimesheetsPage() {
                 </TableCell></TableRow>
               )}
               {paged.rows.map((t) => {
-                const tot = totals[t.id];
+                const here = siteTotals?.get(t.caregiverId);
+                const whole = totals[t.id];
+                const tot = here ? { completedShifts: here.shifts, pendingShifts: here.pending, inProgressShifts: 0, approvedHours: Number(here.hours), totalGross: Number(here.pay) } : whole;
                 return (
                   <TableRow key={t.id}>
                     <TableCell className="font-medium">
@@ -145,17 +180,18 @@ export default function TimesheetsPage() {
                     <TableCell className="text-right">{(tot?.approvedHours ?? 0).toFixed(2)}</TableCell>
                     <TableCell className="text-right">{money(tot?.totalGross ?? 0)}</TableCell>
                     <TableCell className="space-x-1 text-right">
-                      {["draft", "submitted", "rejected"].includes(t.status) && (
+                      {siteTotals && <Button size="sm" variant="outline" asChild><Link href={`/dashboard/timesheets/${t.id}`}>Open</Link></Button>}
+                      {!siteTotals && ["draft", "submitted", "rejected"].includes(t.status) && (
                         <Button size="sm" disabled={busy === t.id} onClick={() => onApprove(t.id)}>
                           <Check className="mr-1 h-4 w-4" />Approve
                         </Button>
                       )}
-                      {["submitted", "approved"].includes(t.status) && (
+                      {!siteTotals && ["submitted", "approved"].includes(t.status) && (
                         <Button size="sm" variant="outline" disabled={busy === t.id} onClick={() => onReject(t.id)}>
                           <X className="mr-1 h-4 w-4" />Send back
                         </Button>
                       )}
-                      {t.status === "approved" && (
+                      {!siteTotals && t.status === "approved" && (
                         <Button size="sm" variant="ghost" disabled={busy === t.id} onClick={() => run(t.id, "Timesheet reopened", () => reopen(t.id))}>
                           <RotateCcw className="mr-1 h-4 w-4" />Reopen
                         </Button>

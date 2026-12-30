@@ -1,5 +1,6 @@
 "use client";
 
+import { promptDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Circle, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +59,7 @@ export default function OnboardingPage() {
   }
 
   async function review(id: string, approve: boolean) {
-    const note = approve ? null : window.prompt("What needs fixing?");
+    const note = approve ? null : await promptDialog({ title: "What needs fixing?", confirmLabel: "Send back" });
     if (!approve && !note) return;
     const { error } = await supabase.rpc("review_onboarding_task", { p_task: id, p_approve: approve, p_note: note });
     if (error) return fail("Could not review", error);
@@ -151,7 +152,7 @@ export default function OnboardingPage() {
         </TabsContent>
 
         <TabsContent value="clients" className="space-y-3">
-          {clients.map((c) => {
+          {clients.filter((c) => !c.archivedAt && !["lost", "deceased"].includes(c.status)).map((c) => {
             const list = byClient.get(c.id) ?? [];
             return (
               <Card key={c.id}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { useEffect, useState } from "react";
 import { Archive, Plus, Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -73,7 +74,7 @@ export function ShiftTypesCard({ canEdit }: { canEdit: boolean }) {
               )}
               {canEdit && !t.isDefault && (
                 <Button size="icon" variant="ghost" aria-label={`Archive ${t.name}`} disabled={busy}
-                  onClick={() => window.confirm(`Archive "${t.name}"? Existing shifts keep it; it won't be offered for new shifts.`) && run("Type archived", () => archive(t.id))}>
+                  onClick={async () => { if (await confirmDialog({ title: `Archive "${t.name}"?`, description: "Existing shifts keep it; it won't be offered for new shifts.", confirmLabel: "Archive" })) void run("Type archived", () => archive(t.id)); }}>
                   <Archive className="h-4 w-4" />
                 </Button>
               )}

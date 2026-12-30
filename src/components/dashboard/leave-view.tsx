@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CalendarClock, Check, Hourglass, Plane, Plus, Search, Stethoscope, Trash2, UserRound, X } from "lucide-react";
@@ -105,7 +106,7 @@ export function LeaveView() {
     await load();
   }
   async function remove(r: Req) {
-    if (!window.confirm(`Delete this leave for ${r.caregivers?.name}?`)) return;
+    if (!(await confirmDialog({ title: `Delete this leave for ${r.caregivers?.name}?`, confirmLabel: "Delete", destructive: true }))) return;
     const { error } = await supabase.from("time_off_requests").delete().eq("id", r.id);
     if (error) return toast({ title: "Could not delete", description: error.message, variant: "destructive" });
     await load();

@@ -4,6 +4,7 @@
  * Sections of the shift drawer for the newer shift features: attachments on the instructions,
  * extra billable charges, trips, sign-off signatures, correcting progress notes, and per-staff times.
  */
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Car, FileText, Image as ImageIcon, Paperclip, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -260,7 +261,7 @@ export function ShiftTrips({ shiftId, tz, editable }: { shiftId: string; tz: str
                 </p>
               </div>
               {editable && (
-                <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" aria-label="Remove trip" disabled={busy} onClick={() => window.confirm("Remove this trip?") && void run("Trip removed", async () => { await shiftRpc.deleteTrip(r.id); await reload(); })}><Trash2 className="h-3.5 w-3.5" /></Button>
+                <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" aria-label="Remove trip" disabled={busy} onClick={async () => { if (await confirmDialog({ title: "Remove this trip?", confirmLabel: "Remove", destructive: true })) void run("Trip removed", async () => { await shiftRpc.deleteTrip(r.id); await reload(); }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
               )}
             </div>
           ))}
@@ -385,8 +386,8 @@ export function WorkerTimes({ shift, worker, tz, step, editable, onSaved }: {
       )}
       {open && (
         <div className="flex flex-wrap items-end gap-2 rounded-md bg-muted/40 p-2">
-          <div><Label className="text-xs" htmlFor={`wt-s-${worker.caregiver_id}`}>Starts</Label><Input id={`wt-s-${worker.caregiver_id}`} type="time" step={step} className="h-8 w-28" value={start} onChange={(e) => setStart(e.target.value)} /></div>
-          <div><Label className="text-xs" htmlFor={`wt-e-${worker.caregiver_id}`}>Finishes</Label><Input id={`wt-e-${worker.caregiver_id}`} type="time" step={step} className="h-8 w-28" value={end} onChange={(e) => setEnd(e.target.value)} /></div>
+          <div><Label className="text-xs" htmlFor={`wt-s-${worker.caregiver_id}`}>Starts</Label><Input id={`wt-s-${worker.caregiver_id}`} type="time" step={step} className="h-8 w-[8.5rem]" value={start} onChange={(e) => setStart(e.target.value)} /></div>
+          <div><Label className="text-xs" htmlFor={`wt-e-${worker.caregiver_id}`}>Finishes</Label><Input id={`wt-e-${worker.caregiver_id}`} type="time" step={step} className="h-8 w-[8.5rem]" value={end} onChange={(e) => setEnd(e.target.value)} /></div>
           <Button size="sm" className="h-8" disabled={busy || !start || !end} onClick={() => void run("Staff times saved", async () => {
             const s = toIso(start);
             let e = toIso(end);

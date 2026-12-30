@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { type DocumentRow, EXPIRING_SOON_DAYS, expiryLabel, expiryState, ownerName, ymdIn } from "@/lib/documents";
+import { archivedClientIds } from "@/lib/document-files";
 import { supabase } from "@/lib/supabase/client";
 
 /** Documents that have lapsed or will within 30 days, plus worker uploads waiting for review. */
@@ -31,9 +32,10 @@ export function ComplianceWidget() {
         .order("expiry_date")
         .limit(50),
       supabase.from("documents").select("id", { count: "exact", head: true }).eq("archived", false).eq("status", "pending_review"),
-    ]).then(([due, pend]) => {
+      archivedClientIds(),
+    ]).then(([due, pend, gone]) => {
       if (!alive) return;
-      setRows((due.data ?? []) as unknown as DocumentRow[]);
+      setRows(((due.data ?? []) as unknown as DocumentRow[]).filter((d) => !d.client_id || !gone.has(d.client_id)));
       setPending(pend.count ?? 0);
       setLoaded(true);
     });

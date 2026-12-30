@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useRouter } from "next/navigation";
 import type { Notification } from "@/lib/types";
 import { formatDistanceToNow } from "date-fns";
 
@@ -31,6 +32,7 @@ export function NotificationDropdown({
   onClearAll,
 }: NotificationDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const router = useRouter();
 
   const getNotificationIcon = (type: Notification['type']) => {
     switch (type) {
@@ -42,6 +44,8 @@ export function NotificationDropdown({
         return '📝';
       case 'report':
         return '📊';
+      case 'client_message':
+        return '💬';
       default:
         return '🔔';
     }
@@ -102,7 +106,14 @@ export function NotificationDropdown({
                 className={`p-4 border-b last:border-b-0 hover:bg-muted/50 cursor-pointer ${
                   !notification.read ? 'bg-blue-50 dark:bg-blue-950/20' : ''
                 }`}
-                onClick={() => onMarkAsRead(notification.id)}
+                onClick={() => {
+                  onMarkAsRead(notification.id);
+                  // A client's text opens their messages.
+                  if (notification.type === "client_message" && notification.data?.client_id) {
+                    setIsOpen(false);
+                    router.push(`/dashboard/clients/${notification.data.client_id}?tab=communications`);
+                  }
+                }}
               >
                 <div className="flex items-start gap-3">
                   <span className="text-lg">

@@ -2,7 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { rpc, supabase } from '@/lib/supabase';
 
-export type Org = { name: string; logoUrl?: string; brandColor: string; accentColor: string; timezone: string; currency: string };
+export type Org = { name: string; logoUrl?: string; brandColor: string; accentColor: string; timezone: string; currency: string; clockInNeedToKnow?: boolean };
 export type Onboarding = { pending_documents: number; required_steps: number; approved_steps: number; needs_terms: boolean; complete: boolean };
 export type Me = { caregiverId: string; name: string; role: string };
 
@@ -57,6 +57,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         name: data.name ?? DEFAULT_ORG.name, logoUrl: data.logo_url ?? undefined,
         brandColor: data.brand_color ?? DEFAULT_ORG.brandColor, accentColor: data.accent_color ?? DEFAULT_ORG.accentColor,
         timezone: data.timezone ?? DEFAULT_ORG.timezone, currency: data.currency ?? DEFAULT_ORG.currency,
+        clockInNeedToKnow: !!data.clock_in_need_to_know,
       });
     }
   }, []);

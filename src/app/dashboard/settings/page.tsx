@@ -1,11 +1,13 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ImageIcon, ShieldCheck, Upload } from "lucide-react";
 import { TotpEnrollPanel } from "@/components/auth/mfa-gate";
 import { RolesPanel } from "@/components/settings/roles-panel";
 import { ShiftTypesCard } from "@/components/settings/shift-types-card";
+import { InfoHeadingsCard } from "@/components/settings/info-headings-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,7 +25,7 @@ import type { LegalDocument, Organisation } from "@/lib/types";
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
 const TIMEZONES = ["Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane", "Australia/Adelaide", "Australia/Perth", "Australia/Darwin", "Australia/Hobart", "Pacific/Auckland"];
 
-const TABS = ["organisation", "scheduling", "invoicing", "payroll", "roles", "security", "terms"] as const;
+const TABS = ["organisation", "scheduling", "clients", "invoicing", "payroll", "roles", "security", "terms"] as const;
 
 export default function SettingsPage() {
   return (
@@ -99,6 +101,7 @@ function SettingsInner() {
         <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="organisation">Organisation</TabsTrigger>
           <TabsTrigger value="scheduling">Shifts and location</TabsTrigger>
+          <TabsTrigger value="clients">Clients</TabsTrigger>
           <TabsTrigger value="invoicing">Invoicing and Xero</TabsTrigger>
           <TabsTrigger value="payroll">Payroll</TabsTrigger>
           <TabsTrigger value="roles">Roles & permissions</TabsTrigger>
@@ -163,6 +166,10 @@ function SettingsInner() {
               </div>
               <label className="flex items-center gap-2 text-sm"><Checkbox disabled={ro} checked={draft.enforceGeofenceOnEnd} onCheckedChange={(v) => set("enforceGeofenceOnEnd", !!v)} />Also check location when ending a shift</label>
               <label className="flex items-center gap-2 text-sm"><Checkbox disabled={ro} checked={draft.requireNoteOnEnd} onCheckedChange={(v) => set("requireNoteOnEnd", !!v)} />Require a shift note for every client before a shift can be ended</label>
+              <label className="flex items-start gap-2 border-t pt-4 text-sm">
+                <Checkbox disabled={ro} checked={draft.clockInNeedToKnow} onCheckedChange={(v) => set("clockInNeedToKnow", !!v)} />
+                <span><b>Show need-to-know information when staff start a shift.</b><br /><span className="text-muted-foreground">Allergies, need-to-know and general information open in the app for each client, and staff confirm they have read it. The time is kept on the shift.</span></span>
+              </label>
             </CardContent>
           </Card>
           <Card className="mt-4">
@@ -190,6 +197,8 @@ function SettingsInner() {
           </Card>
           <div className="mt-4"><ShiftTypesCard canEdit={!ro} /></div>
         </TabsContent>
+
+        <TabsContent value="clients"><InfoHeadingsCard canEdit={isAdmin} /></TabsContent>
 
         <TabsContent value="invoicing">
           <Card>
@@ -263,7 +272,7 @@ function TwoFactorCard() {
   useEffect(() => { void load(); }, []);
 
   async function remove() {
-    if (!factorId || !window.confirm("Turn off two-factor authentication for your account?")) return;
+    if (!factorId || !(await confirmDialog({ title: "Turn off two-factor authentication for your account?", confirmLabel: "Turn off", destructive: true }))) return;
     const { error } = await supabase.auth.mfa.unenroll({ factorId });
     if (error) return toast({ title: "Could not turn it off", description: error.message, variant: "destructive" });
     toast({ title: "Two-factor authentication is off for your account" });
@@ -321,7 +330,7 @@ function TermsEditor({ canEdit }: { canEdit: boolean }) {
 
   async function publish() {
     if (!editing || !body.trim()) return;
-    if (!window.confirm("Publishing creates a new version. Everyone it applies to will be asked to accept it again. Continue?")) return;
+    if (!(await confirmDialog({ title: "Publish a new version?", description: "Everyone it applies to will be asked to accept it again.", confirmLabel: "Publish" }))) return;
     const { error } = await supabase.from("legal_documents").insert({ kind: editing.kind, title: editing.title, audience: editing.audience, version: editing.version + 1, body });
     if (error) return toast({ title: "Could not publish", description: error.message, variant: "destructive" });
     toast({ title: "New version published" });

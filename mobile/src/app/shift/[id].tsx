@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, H1, Input, Label, Muted, Pill, Screen, TypeTag, colors } from '@/components/ui';
 import { DocRow } from '@/components/documents';
+import { ReadAndSignCard, fetchToSign, type ToSign } from '@/components/read-and-sign';
+import { CarePlanCard, FacilityFormsCard, InfoItem, NeedToKnowModal, fetchCare, infoSection, requiredLeft, type CarePlan, type InfoEntry, type SiteForm } from '@/components/shift-care';
 import { ConfirmCard, InstructionsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
 import { useSession } from '@/hooks/use-session';
 import { DOC_SELECT, type Doc } from '@/lib/documents';
@@ -33,6 +35,7 @@ type Shift = {
   // this worker's own row: RLS only returns their own
   me?: { caregiver_id: string; confirmation: 'pending' | 'confirmed' | null; planned_start: string | null; planned_end: string | null }[];
 };
+type Place = { site_id: string | null; use_site_address: boolean; sites: { parent_id: string | null } | null };
 type Task = { id: string; label: string; mandatory: boolean; done_at: string | null; sort: number };
 type Note = { id: string; client_id: string; note: string; category: string; follow_up: boolean; timestamp: string };
 
@@ -68,6 +71,13 @@ const fetchShift = (id: string, caregiverId: string) =>
     supabase.from('shift_notes').select('id,client_id,note,category,follow_up,timestamp').eq('shift_id', id).eq('caregiver_id', caregiverId).order('timestamp', { ascending: false }),
     // Row level security limits this to participants this worker supports.
     supabase.from('documents').select(DOC_SELECT).not('client_id', 'is', null).order('category'),
+    // Separate from the shift query so an older database without these simply shows nothing.
+    supabase.from('client_info').select('client_id,body,updated_at,client_info_headings(label,section,sort)').neq('body', ''),
+    supabase.from('clients').select('id,general_info').not('general_info', 'is', null),
+    fetchToSign(id),
+    fetchCare(id),
+    supabase.from('shifts').select('site_id,use_site_address,sites(parent_id)').eq('id', id).maybeSingle(),
+    supabase.from('documents').select(`${DOC_SELECT},site_id`).not('site_id', 'is', null).order('title'),
   ]);
 
 export default function ShiftScreen() {
@@ -78,6 +88,14 @@ export default function ShiftScreen() {
   const [team, setTeam] = useState<{ caregiver_id: string; name: string; role: string }[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [info, setInfo] = useState<InfoEntry[]>([]);
+  const [general, setGeneral] = useState<Record<string, string>>({});
+  const [care, setCare] = useState<{ plans: CarePlan[]; forms: SiteForm[] }>({ plans: [], forms: [] });
+  const [place, setPlace] = useState<Place | null>(null);
+  const [siteDocs, setSiteDocs] = useState<Doc[]>([]);
+  const [reading, setReading] = useState(false);
+  const [toSign, setToSign] = useState<ToSign[]>([]);
+  const [signing, setSigning] = useState<ToSign | null>(null);
   const [busy, setBusy] = useState<'start' | 'end' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [brk, setBrk] = useState('0');
@@ -86,11 +104,19 @@ export default function ShiftScreen() {
   const [sigMissing, setSigMissing] = useState(0);
 
   const caregiverId = me?.caregiverId ?? '';
-  const apply = useCallback(([s, t, n, d]: Awaited<ReturnType<typeof fetchShift>>) => {
+  const apply = useCallback(([s, t, n, d, i, g, sign, records, where, atSite]: Awaited<ReturnType<typeof fetchShift>>) => {
     setShift(s.data as unknown as Shift | null);
     setTeam((t.data ?? []) as typeof team);
     setNotes((n.data ?? []) as Note[]);
     setDocs((d.data ?? []) as Doc[]);
+    setInfo(((i.data ?? []) as unknown as InfoEntry[]).filter((e) => e.client_info_headings));
+    setGeneral(Object.fromEntries((g.data ?? []).map((r) => [r.id, r.general_info as string])));
+    setToSign(sign);
+    setCare(records);
+    const p = where.data as unknown as Place | null;
+    setPlace(p);
+    // Staff can open documents for every facility they are rostered at. Show only this one's.
+    setSiteDocs(((atSite.data ?? []) as unknown as (Doc & { site_id: string })[]).filter((x) => p?.site_id && [p.site_id, p.sites?.parent_id].includes(x.site_id)));
   }, []);
   const load = useCallback(async () => apply(await fetchShift(id, caregiverId)), [id, caregiverId, apply]);
 
@@ -108,18 +134,39 @@ export default function ShiftScreen() {
   const locked = !!shift?.approved_at;
   const clients = (shift?.shift_clients ?? []).map((c) => c.clients).filter((c): c is Client => !!c);
 
-  async function start() {
+  const briefs = clients.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`, allergies: c.allergies, need: infoSection(info.filter((e) => e.client_id === c.id), 'need_to_know'), general: general[c.id] }));
+
+  /** When the office asks for it, staff read the need-to-know first. Skipped when there is nothing to read. */
+  function begin() {
+    if (org.clockInNeedToKnow && briefs.some((b) => b.allergies.length || b.need.length || b.general)) { setError(null); setReading(true); }
+    else void start();
+  }
+
+  async function start(read = false) {
     setError(null);
     setBusy('start');
     try {
+      if (read) await rpc('read_need_to_know', { p_shift: id });
       const pos = await currentPosition();
       await rpc('start_shift', { p_shift: id, p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null, p_accuracy: pos?.accuracy ?? null });
+      setReading(false);
       await load();
     } catch (e) {
       setError(parseError(e).message);
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Office rule per document type: "block" is enforced by the server too, "warn" lets the worker decide. */
+  function askThenStart() {
+    const warn = toSign.filter((d) => d.enforcement === 'warn');
+    if (warn.length === 0) return begin();
+    Alert.alert('Read and sign first?', `${warn.length === 1 ? `"${warn[0].title}" has` : `${warn.length} documents have`} not been signed yet.`, [
+      { text: 'Read now', onPress: () => setSigning(warn[0]) },
+      { text: 'Start anyway', onPress: begin },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
   }
 
   async function finish() {
@@ -161,9 +208,13 @@ export default function ShiftScreen() {
 
   const started = !!mine?.clock_in_time;
   const ended = !!mine?.clock_out_time;
-  const address = shift.address ?? shift.sites?.address ?? clients[0]?.address ?? null;
+  const atSite = !!shift.sites && place?.use_site_address !== false;
+  const address = shift.address ?? (atSite ? shift.sites?.address : null) ?? clients[0]?.address ?? null;
+  const canRecord = started && !ended && !locked;
+  const left = requiredLeft(care.plans, care.forms);
   const tasks = [...(shift.shift_tasks ?? [])].sort((a, b) => a.sort - b.sort);
   const openRequired = tasks.filter((t) => t.mandatory && !t.done_at).length;
+  const mustSign = toSign.filter((d) => d.enforcement === 'block').length;
   const cancelled = shift.status === 'Cancelled';
   const plannedBreak = Number(shift.planned_break_minutes ?? 0);
   const myRow = shift.me?.find((w) => w.caregiver_id === me?.caregiverId);
@@ -192,6 +243,8 @@ export default function ShiftScreen() {
 
         {pending && <ConfirmCard shiftId={shift.id} onConfirmed={() => void load()} onDeclined={() => router.back()} />}
 
+        {!cancelled && !ended && <ReadAndSignCard items={toSign} item={signing} onOpen={setSigning} onSigned={load} />}
+
         {cancelled && (
           <Banner text={`This shift was cancelled${shift.cancel_reason ? `: ${shift.cancel_reason}` : '.'}${shift.cancelled_by === 'client' ? ' You will still be paid for it.' : ''}`} />
         )}
@@ -201,7 +254,7 @@ export default function ShiftScreen() {
         {address && (
           <Card>
             <Label>{shift.dropoff_address ? 'Start at' : 'Where'}</Label>
-            <Text style={{ color: colors.text }}>{shift.sites?.name ? `${shift.sites.name}, ` : ''}{address}</Text>
+            <Text style={{ color: colors.text }}>{atSite && !shift.address ? `${shift.sites!.name}, ` : ''}{address}</Text>
             <Button title="Open in Maps" kind="outline" onPress={() => void Linking.openURL(mapsUrl(address))} />
             {shift.dropoff_address && (
               <View style={{ marginTop: 10, gap: 6 }}>
@@ -242,6 +295,20 @@ export default function ShiftScreen() {
           </Card>
         )}
 
+        {!cancelled && <FacilityFormsCard shiftId={shift.id} forms={care.forms} canFill={canRecord} onChanged={load} />}
+
+        {siteDocs.length > 0 && (
+          <Card>
+            <Label>{shift.sites?.name ?? 'Facility'} documents</Label>
+            {siteDocs.map((d) => <DocRow key={d.id} doc={d} today={localDate(new Date(), org.timezone)} showStatus={false} />)}
+          </Card>
+        )}
+
+        {!cancelled && care.plans.map((p) => {
+          const c = clients.find((x) => x.id === p.client_id);
+          return <CarePlanCard key={p.plan_id} shiftId={shift.id} plan={p} clientName={c?.first_name ?? 'The client'} canRecord={canRecord} onChanged={load} />;
+        })}
+
         {!cancelled && <TripsCard shiftId={shift.id} canEdit={!locked} />}
 
         {started && (
@@ -266,10 +333,13 @@ export default function ShiftScreen() {
         {error && <Banner text={error} />}
 
         {!started && !ended && (
-          <Button title="Start shift" onPress={start} loading={busy === 'start'} disabled={cancelled} />
+          <>
+            {mustSign > 0 && !cancelled && <Banner tone="warn" text={`Read and sign ${mustSign === 1 ? 'the required document' : `${mustSign} required documents`} above before you start.`} />}
+            <Button title="Start shift" onPress={askThenStart} loading={busy === 'start'} disabled={cancelled || mustSign > 0} />
+          </>
         )}
         {!started && !ended && !cancelled && shift.geofence_required !== false && (
-          <Muted>Starting needs your location: you must be at the client&apos;s address.</Muted>
+          <Muted>Starting needs your location: you must be at {atSite ? shift.sites!.name : <>the client&apos;s address</>}.</Muted>
         )}
 
         {clients.map((c) => (
@@ -277,6 +347,7 @@ export default function ShiftScreen() {
             key={c.id} client={c} shiftId={shift.id} started={started} disabled={locked}
             notes={notes.filter((n) => n.client_id === c.id)} onSaved={load}
             docs={docs.filter((d) => d.client_id === c.id)}
+            info={info.filter((e) => e.client_id === c.id)} general={general[c.id]}
             onIncident={() => router.push({ pathname: '/incident/new', params: { shiftId: shift.id, clientId: c.id } })}
           />
         ))}
@@ -287,19 +358,22 @@ export default function ShiftScreen() {
             <Input value={breakValue} onChangeText={(v) => { setBrkTouched(true); setBrk(v); }} keyboardType="number-pad" style={{ width: 120 }} />
             {plannedBreak > 0 && shift.break_paid && <Muted>Your {plannedBreak} minute break is paid, so leave this at 0 unless you took extra unpaid time.</Muted>}
             {openRequired > 0 && <Banner tone="warn" text={`Tick off ${openRequired} required task${openRequired === 1 ? '' : 's'} before ending the shift.`} />}
+            {left.tasks > 0 && <Banner tone="warn" text={`Record ${left.tasks} required care plan task${left.tasks === 1 ? '' : 's'} before ending the shift.`} />}
+            {left.forms > 0 && <Banner tone="warn" text={`Fill in ${left.forms} required form${left.forms === 1 ? '' : 's'} before ending the shift.`} />}
             {sigMissing > 0 && <Banner tone="warn" text={`Collect ${sigMissing === 1 ? 'the signature' : 'both signatures'} in Sign-off before ending the shift.`} />}
-            <Button title="End shift" kind="danger" onPress={confirmEnd} loading={busy === 'end'} disabled={openRequired > 0 || sigMissing > 0} style={{ marginTop: 8 }} />
+            <Button title="End shift" kind="danger" onPress={confirmEnd} loading={busy === 'end'} disabled={openRequired > 0 || sigMissing > 0 || left.tasks > 0 || left.forms > 0} style={{ marginTop: 8 }} />
           </Card>
         )}
         {ended && <Banner tone="ok" text={`You worked ${Number(mine?.hours_worked ?? 0).toFixed(2)} hours on this shift.`} />}
       </ScrollView>
+      <NeedToKnowModal briefs={briefs} visible={reading} busy={busy === 'start'} error={error} onRead={() => void start(true)} onClose={() => setReading(false)} />
     </Screen>
   );
 }
 
 function ParticipantCard({
-  client, shiftId, started, disabled, notes, docs, onSaved, onIncident,
-}: { client: Client; shiftId: string; started: boolean; disabled: boolean; notes: Note[]; docs: Doc[]; onSaved: () => Promise<void>; onIncident: () => void }) {
+  client, shiftId, started, disabled, notes, docs, info, general, onSaved, onIncident,
+}: { client: Client; shiftId: string; started: boolean; disabled: boolean; notes: Note[]; docs: Doc[]; info: InfoEntry[]; general?: string; onSaved: () => Promise<void>; onIncident: () => void }) {
   const { me, org } = useSession();
   const today = localDate(new Date(), org.timezone);
   const [text, setText] = useState('');
@@ -307,6 +381,8 @@ function ParticipantCard({
   const [follow, setFollow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
+  const need = infoSection(info, 'need_to_know');
+  const good = infoSection(info, 'good_to_know');
 
   async function save() {
     if (!text.trim() || !me) return;
@@ -326,9 +402,18 @@ function ParticipantCard({
         <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{client.first_name} {client.last_name}</Text>
         <Muted>{open ? 'Hide details' : `Tap for care details${docs.length ? ` and ${docs.length} document${docs.length === 1 ? '' : 's'}` : ''}`}</Muted>
       </Pressable>
+      {/* Safety information is never hidden behind a tap. */}
+      {client.allergies.length > 0 && <Banner tone="danger" text={`Allergies: ${client.allergies.join(', ')}`} />}
+      {need.length > 0 && (
+        <View style={{ borderLeftWidth: 4, borderLeftColor: colors.warn, borderRadius: 10, backgroundColor: `${colors.warn}14`, padding: 12, gap: 10 }}>
+          <Text style={{ color: colors.text, fontWeight: '800' }}>Need to know</Text>
+          {need.map((e) => <InfoItem key={e.client_info_headings!.label} entry={e} />)}
+        </View>
+      )}
       {open && (
-        <View style={{ gap: 4 }}>
-          {client.allergies.length > 0 && <Banner tone="warn" text={`Allergies: ${client.allergies.join(', ')}`} />}
+        <View style={{ gap: 10 }}>
+          {general && <View><Label>About {client.first_name}</Label><Text style={{ color: colors.text }}>{general}</Text></View>}
+          {good.map((e) => <InfoItem key={e.client_info_headings!.label} entry={e} />)}
           {client.care_plan ? <Text style={{ color: colors.text }}>{client.care_plan}</Text> : <Muted>No care plan recorded.</Muted>}
           {client.emergency_contact && <Muted>Emergency contact: {client.emergency_contact}</Muted>}
           {docs.length > 0 && (

@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Minus, Search } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -48,7 +49,7 @@ export function RolesPanel() {
 
   async function changeRole(p: Person, role: AppRole) {
     if (role === p.role) return;
-    if (!window.confirm(`Change ${fullName(p)} from ${ROLE_LABEL[p.role]} to ${ROLE_LABEL[role]}?`)) return;
+    if (!(await confirmDialog({ title: `Change ${fullName(p)} from ${ROLE_LABEL[p.role]} to ${ROLE_LABEL[role]}?`, confirmLabel: "Change role" }))) return;
     const { error } = await supabase.from("profiles").update({ role }).eq("id", p.id);
     if (error) return toast({ title: "Could not change role", description: error.message, variant: "destructive" });
     toast({ title: `${fullName(p)} is now ${ROLE_LABEL[role]}` });
