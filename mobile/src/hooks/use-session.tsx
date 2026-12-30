@@ -3,7 +3,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { FamilyHome } from '@/lib/family';
 import { rpc, supabase } from '@/lib/supabase';
 
-export type Org = { name: string; logoUrl?: string; brandColor: string; accentColor: string; timezone: string; currency: string; clockInNeedToKnow?: boolean };
+export type Org = {
+  name: string; logoUrl?: string; brandColor: string; accentColor: string; timezone: string; currency: string;
+  phone?: string; clockInNeedToKnow?: boolean; handbackEnabled?: boolean; handbackHours?: number; tripOdometerRequired?: boolean;
+};
 export type Onboarding = { pending_documents: number; required_steps: number; approved_steps: number; needs_terms: boolean; complete: boolean };
 export type Me = { caregiverId: string; name: string; role: string };
 
@@ -63,6 +66,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         brandColor: data.brand_color ?? DEFAULT_ORG.brandColor, accentColor: data.accent_color ?? DEFAULT_ORG.accentColor,
         timezone: data.timezone ?? DEFAULT_ORG.timezone, currency: data.currency ?? DEFAULT_ORG.currency,
         clockInNeedToKnow: !!data.clock_in_need_to_know,
+        phone: data.phone ?? undefined, handbackEnabled: !!data.handback_enabled, handbackHours: Number(data.handback_hours ?? 48),
+        tripOdometerRequired: !!data.trip_odometer_required,
       });
     }
   }, []);

@@ -166,7 +166,7 @@ export function LiveView() {
     const g = barGeometry(b.start, b.end, winStart, winEnd);
     if (!g) return null;
     const Icon = ICON[b.state];
-    const label = b.state === "vacant" ? "Vacant" : LIVE_LABEL[b.state];
+    const label = b.state === "vacant" ? "Unassigned" : LIVE_LABEL[b.state];
     return (
       <button
         key={`${laneKey}-${b.shiftId}`}
@@ -204,7 +204,7 @@ export function LiveView() {
         <Kpi label="Overdue" value={counts.overdue} hint="Past end, still clocked in" tone={counts.overdue ? "bad" : undefined} icon={AlertTriangle} />
         <Kpi label="Upcoming" value={counts.scheduled} hint="Next 12 hours" icon={Clock} />
         <Kpi label="Completed" value={counts.completed} hint="In the last 12 hours" icon={CheckCircle2} />
-        <Kpi label="Vacancies" value={vacancies.length} hint="Shifts still needing staff" tone={vacancies.length ? "warn" : undefined} icon={UserX} href="/dashboard/schedule" />
+        <Kpi label="Unassigned shifts" value={vacancies.length} hint="Still needing staff" tone={vacancies.length ? "warn" : undefined} icon={UserX} href="/dashboard/roster?show=unassigned" />
         <Kpi label="Missed clock in/out" value={missed7} hint="Last 7 days" tone={missed7 ? "bad" : undefined} icon={AlarmClockOff} href="/dashboard/approvals" />
         <Kpi label="Notes outstanding" value={notesOutstanding} hint="Finished, no note yet" tone={notesOutstanding ? "warn" : undefined} icon={NotebookPen} href="/dashboard/shift-note" />
       </div>
@@ -264,7 +264,7 @@ export function LiveView() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground">
           {(["on_shift", "scheduled", "late", "overdue", "missed", "completed", "vacant"] as const).map((k) => {
             const Icon = ICON[k];
-            return <span key={k} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: DOT[k] }} /><Icon className="h-3 w-3" />{k === "vacant" ? "Vacant" : LIVE_LABEL[k]}</span>;
+            return <span key={k} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: DOT[k] }} /><Icon className="h-3 w-3" />{k === "vacant" ? "Unassigned" : LIVE_LABEL[k]}</span>;
           })}
           <span className="ml-auto">Showing {shownLanes.length} of {lanes.length} staff · 12 hours either side of now</span>
         </div>

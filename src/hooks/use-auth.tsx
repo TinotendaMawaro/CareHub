@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase/client";
 import { MfaGate } from "@/components/auth/mfa-gate";
 import { TermsGate } from "@/components/auth/terms-gate";
 
-export type AppRole = "admin" | "manager" | "office" | "caregiver";
+export type AppRole = "admin" | "manager" | "office" | "caregiver" | "kiosk";
 
 export type MyProfile = { firstName: string; lastName: string; fullName: string; phone: string; avatarUrl: string | null };
 
@@ -147,9 +147,11 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!loading && !user) router.push("/");
-  }, [user, loading, router]);
+    // a site display account only ever shows the site display
+    else if (!loading && role === "kiosk") router.replace("/kiosk");
+  }, [user, loading, role, router]);
 
-  if (loading || !user) return null;
+  if (loading || !user || role === "kiosk") return null;
 
   if (!isOffice) {
     return (

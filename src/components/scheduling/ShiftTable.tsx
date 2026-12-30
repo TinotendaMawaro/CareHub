@@ -5,6 +5,8 @@ import { useMemo, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { format, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isWithinInterval, parse, getDay, parseISO } from "date-fns";
 import {
+  Blend,
+  BriefcaseBusiness,
   Calendar as CalendarIcon,
   Search,
   ChevronLeft,
@@ -98,10 +100,13 @@ import { supabase } from "@/lib/supabase/client";
 import type { Shift } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { shiftRpc } from "@/lib/shift-rpc";
 import { findClashes, findWorkerSuggestions, publishShift, sendSmsToWorker, type WorkerSuggestion } from "@/lib/shiftApi";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { downloadCsv } from "@/lib/csv";
 import { cn } from "@/lib/utils";
+import { useOrganisation } from "@/hooks/use-organisation";
+import { formatTime as formatInTz, isoToZonedInput } from "@/lib/format";
 
 const localizer = dateFnsLocalizer({
   format,
@@ -179,6 +184,18 @@ const DEFAULT_COLUMNS: ColumnDef[] = [
 ];
 const COLUMNS_KEY = "carehub-shift-columns";
 
+type TrackFilter = "" | `${"clock" | "note" | "km" | "exp"}_${"yes" | "no"}`;
+const TRACK_FILTERS: { value: Exclude<TrackFilter, "">; label: string }[] = [
+  { value: "clock_yes", label: "Clocked in" },
+  { value: "clock_no", label: "No clock-in" },
+  { value: "note_yes", label: "Has a note" },
+  { value: "note_no", label: "No note" },
+  { value: "km_yes", label: "Has mileage" },
+  { value: "km_no", label: "No mileage" },
+  { value: "exp_yes", label: "Has an expense" },
+  { value: "exp_no", label: "No expense" },
+];
+
 /** Saved column choices, merged with the defaults so newly added columns still appear. */
 function loadColumns(): ColumnDef[] {
   try {
@@ -196,7 +213,7 @@ function loadColumns(): ColumnDef[] {
 }
 
 /** Ends on a later calendar day than it starts (overnight / sleepover). */
-const endsNextDay = (s: Shift) => new Date(s.endTime).toDateString() !== new Date(s.startTime).toDateString();
+const endsNextDay = (s: Shift) => orgDay(s.endTime) !== orgDay(s.startTime);
 
 function Tracker({ on, warn, icon: Icon, label, children }: { on: boolean; warn?: boolean; icon: React.ElementType; label: string; children?: React.ReactNode }) {
   return (
@@ -236,11 +253,13 @@ function isLocked(shift: Shift) {
   return shift.status === "Completed" || !!shift.approvedAt;
 }
 
+// Times show in the organisation's timezone, never the viewer's browser: a Sydney shift at 22:00 reads
+// 22:00 for an office anywhere. Set from the organisation on each render of the table.
+let ORG_TZ = "Australia/Sydney";
 function formatTime(iso?: string) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return iso ? formatInTz(iso, ORG_TZ) : "";
 }
+const orgDay = (iso: string) => isoToZonedInput(iso, ORG_TZ).slice(0, 10);
 
 function shiftHours(shift: Shift): number {
   const s = new Date(shift.startTime);
@@ -288,6 +307,8 @@ export default function ShiftTable({
   onBulkDelete,
   onBulkPublish,
 }: ShiftTableProps) {
+  const { org } = useOrganisation();
+  ORG_TZ = org.timezone || ORG_TZ;
   const router = useRouter();
   const { user } = useAuth();
 
@@ -305,6 +326,7 @@ export default function ShiftTable({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [columns, setColumns] = useState<ColumnDef[]>(DEFAULT_COLUMNS);
   const [typeFilter, setTypeFilter] = useState("");
+  const [track, setTrack] = useState<TrackFilter>("");
   const { types } = useShiftTypes();
   React.useEffect(() => { setColumns(loadColumns()); }, []);
   const columnsLoaded = React.useRef(false);
@@ -425,7 +447,7 @@ export default function ShiftTable({
 
   const visibleColumns = useMemo(() => columns.filter((c) => c.visible), [columns]);
 
-  const filtered = useMemo(() => {
+  const baseFiltered = useMemo(() => {
     let result = shifts;
     if (globalQuery.trim()) {
       const q = globalQuery.toLowerCase();
@@ -468,6 +490,20 @@ export default function ShiftTable({
     return [...result].sort((a, b) => dir * (new Date(a.startTime).getTime() - new Date(b.startTime).getTime()));
   }, [shifts, globalQuery, dateFrom, dateTo, when, clientQ, workerQ, sortAsc, typeFilter, types]);
 
+  // Tracker filters: notes, mileage and expenses need counts for every matching shift, not just this page.
+  const [trackKind, trackWant] = track ? (track.split("_") as [string, "yes" | "no"]) : ["", "yes"];
+  const needsExtras = !!trackKind && trackKind !== "clock";
+  const trackIds = useMemo(() => (needsExtras ? baseFiltered.slice(0, 3000).map((s) => s.id) : []), [needsExtras, baseFiltered]);
+  const trackExtras = useShiftExtras(trackIds);
+  const filtered = useMemo(() => {
+    if (!trackKind) return baseFiltered;
+    return baseFiltered.filter((s) => {
+      const x = trackExtras(s.id);
+      const has = trackKind === "clock" ? !!s.clockInTime : trackKind === "note" ? x.notes > 0 : trackKind === "km" ? x.km > 0 : x.expenses > 0;
+      return has === (trackWant === "yes");
+    });
+  }, [trackKind, trackWant, baseFiltered, trackExtras]);
+
   const totalFiltered = filtered.length;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
   const safePage = Math.min(page, totalPages - 1);
@@ -485,8 +521,23 @@ export default function ShiftTable({
   React.useEffect(() => {
     setPage(0);
     setSelectedIds(new Set());
-  }, [globalQuery, dateFrom, dateTo, pageSize, when, clientQ, workerQ, sortAsc, typeFilter]);
+  }, [globalQuery, dateFrom, dateTo, pageSize, when, clientQ, workerQ, sortAsc, typeFilter, track]);
   const extrasFor = useShiftExtras(React.useMemo(() => pageData.map((s) => s.id), [pageData]));
+  // Double bookings on the visible page (the roster shows the same marker).
+  const [doubled, setDoubled] = useState<Set<string>>(new Set());
+  const pageRange = React.useMemo(() => {
+    const ds = pageData.map((s) => s.date).filter(Boolean).sort();
+    return ds.length ? `${ds[0]}|${ds[ds.length - 1]}` : "";
+  }, [pageData]);
+  React.useEffect(() => {
+    if (!pageRange) return;
+    const [from, to] = pageRange.split("|");
+    // the server looks at most 62 days at a time; a wider page just goes without the marker
+    if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 62) return;
+    let live = true;
+    shiftRpc.overlaps(from, to).then((r) => live && setDoubled(new Set((r ?? []).map((o) => o.shift_id)))).catch(() => live && setDoubled(new Set()));
+    return () => { live = false; };
+  }, [pageRange, shifts]);
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -586,8 +637,8 @@ export default function ShiftTable({
   const calendarEvents = filtered.map((s) => ({
     id: s.id,
     title: `${s.clientName ?? "Unknown"} - ${s.caregiverName ?? "Unassigned"}`,
-    start: new Date(`${s.date}T${formatTime(s.startTime) || "00:00"}`),
-    end: new Date(`${s.date}T${formatTime(s.endTime) || "23:59"}`),
+    start: new Date(isoToZonedInput(s.startTime, ORG_TZ)),
+    end: new Date(isoToZonedInput(s.endTime, ORG_TZ)),
     resource: s,
   }));
 
@@ -698,7 +749,7 @@ export default function ShiftTable({
         return (
           <span className="flex flex-col tabular-nums">
             <span className="flex items-center gap-1">{endsNextDay(shift) && <Moon className="h-3 w-3 text-violet-500" aria-label="Next day" />}{formatTime(shift.endTime)}</span>
-            {endsNextDay(shift) && <span className="text-[11px] text-muted-foreground">{format(new Date(shift.endTime), "EEE d MMM")}</span>}
+            {endsNextDay(shift) && <span className="text-[11px] text-muted-foreground">{format(parseISO(orgDay(shift.endTime)), "EEE d MMM")}</span>}
             {shift.clockOutTime && (
               <span title="Clocked out" className="mt-0.5 inline-flex w-fit items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 text-[11px] text-emerald-700">
                 <LogOut className="h-3 w-3" />{formatTime(new Date(shift.clockOutTime).toISOString())}
@@ -725,7 +776,13 @@ export default function ShiftTable({
           </span>
         );
       case "participant":
-        return <span className="truncate block max-w-[160px]" title={shift.clientName}>{shift.clientName ?? "—"}</span>;
+        return (
+          <span className="flex max-w-[180px] items-center gap-1">
+            {shift.kind === "office" && <BriefcaseBusiness className="h-3.5 w-3.5 shrink-0 text-sky-700" aria-label="Office shift" />}
+            <span className="truncate" title={shift.clientName}>{shift.clientName ?? "—"}</span>
+            {doubled.has(shift.id) && <Blend className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-label="Double-booked"><title>Someone on this shift is booked elsewhere at the same time</title></Blend>}
+          </span>
+        );
       case "supportWorker":
         const canAssign = !isLocked(shift);
         return (
@@ -1144,6 +1201,15 @@ export default function ShiftTable({
                     )}
                     {col.key === "supportWorker" && (
                       <Input placeholder="Filter staff" className="h-8 text-xs" value={workerQ} onChange={(e) => setWorkerQ(e.target.value)} aria-label="Filter by staff" />
+                    )}
+                    {col.key === "trackers" && (
+                      <Select value={track || "all"} onValueChange={(val) => setTrack(val === "all" ? "" : (val as TrackFilter))}>
+                        <SelectTrigger className="h-8 text-xs" aria-label="Filter by trackers"><SelectValue placeholder="Filter" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">Any</SelectItem>
+                          {TRACK_FILTERS.map((t) => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
                     )}
                     {col.key === "shiftType" && (
                       <Select value={typeFilter || "all"} onValueChange={(val) => setTypeFilter(val === "all" ? "" : val)}>

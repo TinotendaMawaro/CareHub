@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { useOrganisation } from "@/hooks/use-organisation";
 import { initials } from "@/lib/avatar";
 import { plainError } from "@/lib/document-files";
 import { conflicts, isFree, matchApi, type StaffMatch } from "@/lib/match-api";
@@ -40,6 +41,7 @@ export function MatchList({ list, error, total, selected, onPick, busy, first = 
   list: StaffMatch[] | null; error: string | null; total: number; selected?: string[]; onPick: (m: StaffMatch) => void; busy?: boolean; first?: number; search?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const { org } = useOrganisation();
   const [all, setAll] = useState(false);
   const [q, setQ] = useState("");
   if (error) return <p className="text-sm text-muted-foreground">{error}</p>;
@@ -58,12 +60,12 @@ export function MatchList({ list, error, total, selected, onPick, busy, first = 
               <div className="flex items-center gap-2">
                 {selected ? <Checkbox aria-label={`Choose ${m.name}`} checked={on} onCheckedChange={() => onPick(m)} />
                   : <Avatar className="h-8 w-8">{m.avatar_url && <AvatarImage src={m.avatar_url} alt="" className="object-cover" />}<AvatarFallback className="text-xs">{initials(m.name)}</AvatarFallback></Avatar>}
-                <div className="min-w-0 flex-1">
+                <div className={cn("min-w-0 flex-1", selected && "cursor-pointer")} onClick={selected ? () => onPick(m) : undefined}>
                   <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium"><span className="break-words">{m.name}</span><MatchBadge m={m} />{m.on_team && <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">Team</Badge>}</p>
                   {stops.length > 0 ? <p className="flex items-start gap-1 text-xs text-amber-800 dark:text-amber-300"><TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />{stops.join(". ")}</p> : <p className="text-xs text-muted-foreground">{facts(m)}</p>}
                 </div>
                 <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-expanded={more} aria-label={`${more ? "Hide" : "Show"} details for ${m.name}`} onClick={() => setOpen(more ? null : m.caregiver_id)}><ChevronDown className={cn("h-4 w-4 transition-transform", more && "rotate-180")} /></Button>
-                {!selected && <Button type="button" size="sm" variant="outline" className="h-8 shrink-0" disabled={busy || m.clashes === total} title={m.clashes === total ? "Already booked at this time" : undefined} onClick={() => onPick(m)}><UserPlus className="mr-1 h-3.5 w-3.5" />{isFree(m) && !m.missing.length ? "Assign" : "Assign anyway"}</Button>}
+                {!selected && <Button type="button" size="sm" variant="outline" className="h-8 shrink-0" disabled={busy || (m.clashes === total && !org.allowStaffOverlap)} title={m.clashes === total ? "Already booked at this time" : undefined} onClick={() => onPick(m)}><UserPlus className="mr-1 h-3.5 w-3.5" />{isFree(m) && !m.missing.length ? "Assign" : "Assign anyway"}</Button>}
               </div>
               {more && (
                 <div className="mt-2 space-y-1 border-t pt-2 text-xs">

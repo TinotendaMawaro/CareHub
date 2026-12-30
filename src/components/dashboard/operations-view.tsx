@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlarmClockOff, ClipboardCheck, Clock4, ShieldAlert, Table2, XCircle, BarChart3 } from "lucide-react";
+import { AlarmClockOff, Clock4, Table2, XCircle, BarChart3 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { DashboardOverview } from "@/components/dashboard/overview";
+import { BusinessSnapshot } from "@/components/dashboard/business-snapshot";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { isoToZonedInput } from "@/lib/format";
 import { supabase } from "@/lib/supabase/client";
@@ -89,8 +89,6 @@ export function OperationsView() {
   const [leave, setLeave] = useState<{ caregiver_id: string; start_date: string; end_date: string }[]>([]);
   const [staffCount, setStaffCount] = useState(0);
   const [statusMix, setStatusMix] = useState<{ status: string }[]>([]);
-  const [newIncidents, setNewIncidents] = useState(0);
-  const [awaiting, setAwaiting] = useState(0);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -107,10 +105,7 @@ export function OperationsView() {
       supabase.from("time_off_requests").select("caregiver_id,start_date,end_date").eq("status", "Approved").gte("end_date", new Date(now).toISOString().slice(0, 10)),
       supabase.from("caregivers").select("id", { count: "exact", head: true }).eq("contract_status", "Active"),
       supabase.from("shifts").select("status").eq("deleted", false).gte("start_time", new Date(now - 30 * 24 * H).toISOString()).lte("start_time", new Date(now).toISOString()),
-      supabase.from("incidents").select("id", { count: "exact", head: true }).eq("status", "Reported"),
-      supabase.from("onboarding_tasks").select("id", { count: "exact", head: true }).eq("status", "submitted"),
-      supabase.from("documents").select("id", { count: "exact", head: true }).eq("status", "pending_review").eq("archived", false),
-    ]).then(([a, b, c, d, e, f, g, h, i]) => {
+    ]).then(([a, b, c, d, e, f]) => {
       if (!alive) return;
       setSw((a.data ?? []) as unknown as SW[]);
       setCancelled((b.data ?? []) as { cancelled_at: string }[]);
@@ -118,8 +113,6 @@ export function OperationsView() {
       setLeave((d.data ?? []) as typeof leave);
       setStaffCount(e.count ?? 0);
       setStatusMix((f.data ?? []) as { status: string }[]);
-      setNewIncidents(g.count ?? 0);
-      setAwaiting((h.count ?? 0) + (i.count ?? 0));
       setLoaded(true);
     });
     return () => { alive = false; };
@@ -203,11 +196,9 @@ export function OperationsView() {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Stat label="New incidents" value={newIncidents} icon={ShieldAlert} tone="bad" href="/dashboard/incidents" />
+      <div className="grid grid-cols-3 gap-3">
         <Stat label="Late clock-ins" value={m.lateInCount} icon={AlarmClockOff} tone="warn" sub={`Over ${LATE_IN_MIN} min, last 7 days`} />
         <Stat label="Late clock-outs" value={m.lateOutCount} icon={Clock4} tone="warn" sub={`Over ${LATE_OUT_MIN} min, last 7 days`} />
-        <Stat label="Awaiting review" value={awaiting} icon={ClipboardCheck} tone="warn" sub="Onboarding and documents" href="/dashboard/documents?filter=pending" />
         <Stat label="Cancelled today" value={m.cancelledToday} icon={XCircle} />
       </div>
 
@@ -264,14 +255,14 @@ export function OperationsView() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard loading={!loaded} title="Vacant hours, next 14 days" description="Hours on shifts that still need staff" rows={m.vacant} columns={[{ key: "day", label: "Day" }, { key: "vacant", label: "Vacant hours" }, { key: "available", label: "Staff available %" }]}>
+        <ChartCard loading={!loaded} title="Unassigned hours, next 14 days" description="Hours on shifts that are still unassigned" rows={m.vacant} columns={[{ key: "day", label: "Day" }, { key: "vacant", label: "Unassigned hours" }, { key: "available", label: "Staff available %" }]}>
           <ResponsiveContainer>
             <BarChart data={m.vacant} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
               {grid}
               <XAxis dataKey="day" {...axis} interval={1} />
               <YAxis {...axis} unit="h" />
-              <Tooltip {...tooltipStyle} formatter={(v: number) => [`${v} h`, "Vacant"]} />
-              <Bar dataKey="vacant" name="Vacant hours" fill="var(--viz-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+              <Tooltip {...tooltipStyle} formatter={(v: number) => [`${v} h`, "Unassigned"]} />
+              <Bar dataKey="vacant" name="Unassigned hours" fill="var(--viz-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -323,10 +314,7 @@ export function OperationsView() {
         </CardContent>
       </Card>
 
-      <div className="space-y-3 pt-2">
-        <h2 className="text-lg font-semibold">Overview</h2>
-        <DashboardOverview />
-      </div>
+      <BusinessSnapshot />
     </div>
   );
 }

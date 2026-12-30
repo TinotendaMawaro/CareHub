@@ -1358,3 +1358,1140 @@ describe('client documents', () => {
     assert.equal(await expired(), base);
   });
 });
+
+describe('staff shift requests', () => {
+  const CL5 = '20000000-0000-0000-0000-000000000005';
+  const CL6 = '20000000-0000-0000-0000-000000000006';
+  const setOrg = (sql) => db.query(`update public.organisation set ${sql}`);
+  const lastNote = async (user) => one(`select title, message, data from public.notifications where user_id = $1 order by "timestamp" desc, id desc limit 1`, [user]);
+  let typeA, typeB;
+
+  before(async () => {
+    await db.exec(`
+      insert into public.clients (id,first_name,last_name,email,state,lat,lng,address) values
+        ('${CL5}','Gus','Request','c5@x.test','NSW',${SYD.lat},${SYD.lng},'5 Gus St'),
+        ('${CL6}','Hal','Funding','c6@x.test','NSW',${SYD.lat},${SYD.lng},'6 Hal St');
+      update public.support_items set support_category = 1 where family_key = 'community';
+    `);
+    typeA = (await one(`insert into public.shift_types (name, colour) values ('Req community', '#123456') returning id`)).id;
+    typeB = (await one(`insert into public.shift_types (name, colour) values ('Req sil', '#654321') returning id`)).id;
+  });
+
+  test('settings gate requests, and workers can only ask for clients they support', async () => {
+    await setOrg(`staff_shift_create = false, staff_shift_edits = false, staff_request_mode = 'review', funding_check = 'off'`);
+    const ask = { client_id: CL5, date: '2036-05-05', start: '09:00', end: '11:00' };
+    await rejects(rpc(U.w1, 'request_shift', [ask]), /disabled/);
+    await setOrg(`staff_shift_create = true, staff_shift_edits = true`);
+    await rejects(rpc(U.w1, 'request_shift', [ask]), /not_your_client/);
+    await rejects(rpc(U.office, 'request_shift', [ask]), /forbidden/);
+    await db.query(`insert into public.client_caregivers (client_id, caregiver_id) values ($1, $2), ($3, $2)`, [CL5, CG.w1, CL6]);
+    const opts = await rpc(U.w1, 'staff_shift_options');
+    assert.ok(opts.create && opts.edits && opts.clients.some((c) => c.id === CL5 && c.address === '5 Gus St'));
+    assert.equal((await rpc(U.w2, 'staff_shift_options')).clients.some((c) => c.id === CL5), false);
+    await rejects(rpc(U.w1, 'request_shift', [{ ...ask, date: '2020-01-01' }]), /in_past/);
+    await rejects(rpc(U.w1, 'request_shift', [{ ...ask, start: '09:00', end: '09:05' }]), /at least 15 minutes/);
+  });
+
+  test("new shift: pending until the office decides; the service follows the client's shift type mapping", async () => {
+    await db.query(`insert into public.client_services (client_id, support_family, shift_type_id, is_default) values ($1,'community',$2,true), ($1,'sil',$3,false)`, [CL5, typeA, typeB]);
+    const first = await rpc(U.w1, 'request_shift', [{ client_id: CL5, date: '2036-05-05', start: '09:00', end: '11:00', shift_type_id: typeB, note: 'Family asked' }]);
+    assert.equal(first.status, 'pending');
+    const req = await one(`select * from public.shift_requests where id = $1`, [first.id]);
+    assert.equal(req.support_family, 'sil', 'shift type picks the mapped service');
+    assert.equal(req.address, '5 Gus St');
+    assert.equal((await lastNote(U.office)).title, 'New shift request');
+    // the worker sees their own request, others do not
+    assert.equal((await as(db, U.w2, async () => (await db.query(`select * from public.shift_requests`)).rows)).length, 0);
+    assert.equal((await as(db, U.w1, async () => (await db.query(`select * from public.shift_requests where id = $1`, [first.id])).rows)).length, 1);
+    // updating the pending request in place
+    await rpc(U.w1, 'request_shift', [{ request_id: first.id, client_id: CL5, date: '2036-05-05', start: '10:00', end: '12:00', shift_type_id: typeA }]);
+    assert.equal((await one(`select support_family from public.shift_requests where id = $1`, [first.id])).support_family, 'community');
+    await rejects(rpc(U.w1, 'decide_shift_request', [first.id, true, null]), /forbidden/);
+    await rpc(U.office, 'decide_shift_request', [first.id, false, 'Already covered']);
+    const declined = await lastNote(U.w1);
+    assert.equal(declined.title, 'Shift request declined');
+    assert.match(declined.message, /Already covered/);
+    await rejects(rpc(U.office, 'decide_shift_request', [first.id, true, null]), /not_pending/);
+
+    const second = await rpc(U.w1, 'request_shift', [{ client_id: CL5, date: '2036-05-06', start: '09:00', end: '11:00' }]);
+    const before = (await one(`select count(*)::int n from public.notifications where user_id = $1`, [U.w1])).n;
+    const shiftId = await rpc(U.office, 'decide_shift_request', [second.id, true, null]);
+    const s = await one(`select caregiver_id, client_id, support_family, address, ${local('start_time')} st from public.shifts where id = $1`, [shiftId]);
+    assert.deepEqual([s.caregiver_id, s.client_id, s.support_family, s.address, s.st], [CG.w1, CL5, 'community', '5 Gus St', '2036-05-06 09:00']);
+    assert.equal((await one(`select count(*)::int n from public.notifications where user_id = $1`, [U.w1])).n, before + 1, 'one message, not two');
+    assert.equal((await lastNote(U.w1)).title, 'Shift request approved');
+    assert.equal((await one(`select shift_id from public.shift_requests where id = $1`, [second.id])).shift_id, shiftId);
+  });
+
+  test('changes: one open request per shift, office edits close it, rules for shared and group shifts', async () => {
+    const { shift_ids: [a] } = await create({ client_ids: [CL5], worker_ids: [CG.w1], date: '2036-05-12', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(rpc(U.w1, 'request_shift', [{ shift_id: a, date: '2036-05-12', start: '09:00', end: '11:00' }]), /no_change/);
+    await rejects(rpc(U.w2, 'request_shift', [{ shift_id: a, date: '2036-05-12', start: '10:00', end: '11:00' }]), /not_assigned/);
+    const r = await rpc(U.w1, 'request_shift', [{ shift_id: a, date: '2036-05-13', start: '10:00', end: '12:30', note: 'Appointment moved' }]);
+    assert.equal(r.status, 'pending');
+    const again = await rpc(U.w1, 'request_shift', [{ shift_id: a, date: '2036-05-13', start: '10:00', end: '13:00' }]);
+    assert.equal(again.id, r.id, 'a second change updates the open request');
+    const was = await one(`select ${local("(before->>'start_time')::timestamptz", 'HH24:MI')} t from public.shift_requests where id = $1`, [r.id]);
+    assert.equal(was.t, '09:00', 'the request keeps the shift as it was');
+    // the office moves the shift itself: the request closes and the worker hears about it
+    await rpc(U.office, 'reschedule_shift', [a, '08:00', '10:00', 'this', null]);
+    assert.equal((await one(`select status from public.shift_requests where id = $1`, [r.id])).status, 'cancelled');
+    assert.equal((await lastNote(U.w1)).title, 'Shift request closed');
+
+    // approving a change moves the shift
+    const r2 = await rpc(U.w1, 'request_shift', [{ shift_id: a, date: '2036-05-12', start: '13:00', end: '15:00' }]);
+    await rpc(U.office, 'decide_shift_request', [r2.id, true, 'OK']);
+    assert.equal((await one(`select ${local('start_time', 'HH24:MI')} t from public.shifts where id = $1`, [a])).t, '13:00');
+    assert.ok(await one(`select 1 from public.activity_log where shift_id = $1 and action = 'shift_change_approved'`, [a]));
+
+    // shared and group shifts go through the office
+    await db.query(`insert into public.shift_workers (shift_id, caregiver_id, role) values ($1, $2, 'support')`, [a, CG.w2]);
+    await rejects(rpc(U.w1, 'request_shift', [{ shift_id: a, date: '2036-05-12', start: '14:00', end: '15:00' }]), /shared_shift/);
+    const { shift_ids: [g] } = await create({ client_ids: [CL5, CL6], worker_ids: [CG.w1], ratio: '1:2', date: '2036-05-14', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(rpc(U.w1, 'request_shift', [{ shift_id: g, date: '2036-05-14', start: '10:00', end: '11:00' }]), /group_shift/);
+  });
+
+  test('a worker cannot start a shift while their change request is open', async () => {
+    const s = (await one(`insert into public.shifts (client_id, caregiver_id, start_time, end_time, support_family)
+      values ('${CL5}','${CG.w3}', now() + interval '10 minutes', now() + interval '2 hours','community') returning id`)).id;
+    const day = (await one(`select ${local("(now() + interval '1 day')", 'YYYY-MM-DD')} d`)).d;
+    const r = await rpc(U.w3, 'request_shift', [{ shift_id: s, date: day, start: '09:00', end: '10:00' }]);
+    await rejects(rpc(U.w3, 'start_shift', [s, SYD.lat, SYD.lng]), /request_pending/);
+    await rpc(U.w3, 'withdraw_shift_request', [r.id]);
+    await rejects(rpc(U.w3, 'withdraw_shift_request', [r.id]), /not_pending/);
+    await rpc(U.w3, 'start_shift', [s, SYD.lat, SYD.lng]);
+    await rejects(rpc(U.w3, 'request_shift', [{ shift_id: s, date: day, start: '09:00', end: '10:00' }]), /started/);
+  });
+
+  test('funding: warn or block when a shift goes over the plan budget, and at clock-in', async () => {
+    const plan = (await one(`insert into public.participant_plans (client_id, start_date, end_date, status) values ($1, current_date - 30, '2036-12-31', 'active') returning id`, [CL6])).id;
+    await db.query(`insert into public.plan_budgets (plan_id, category_no, allocated) values ($1, 1, 170)`, [plan]); // $70 is already booked by the group shift above
+    await setOrg(`funding_check = 'block'`);
+    // Mon 2036-06-02, weekday daytime at $60/h: $100 pays for 1.66 h, so 1.5 whole quarter hours
+    const ask = { client_id: CL6, date: '2036-06-02', start: '09:00', end: '11:00' };
+    const hint = await rpc(U.w1, 'staff_request_preview', [ask]);
+    assert.equal(hint.checked, true);
+    assert.equal(hint.over, true);
+    assert.equal(Number(hint.hours_left), 1.5);
+    assert.equal(hint.estimate, undefined, 'no dollar amounts for staff');
+    await rejects(rpc(U.w1, 'request_shift', [ask]), /funding_exceeded: .*Hal.*about 1\.5 hours left/);
+    assert.equal((await rpc(U.w1, 'staff_request_preview', [{ ...ask, end: '10:30' }])).over, false);
+
+    await setOrg(`funding_check = 'warn'`);
+    const r = await rpc(U.w1, 'request_shift', [ask]);
+    assert.equal(r.status, 'pending');
+    assert.match(r.warning, /goes over Hal's remaining funding/);
+    assert.match((await lastNote(U.office)).message, /goes over the client's funding/);
+    const stored = (await one(`select funding from public.shift_requests where id = $1`, [r.id])).funding;
+    assert.deepEqual([stored.over, stored.remaining], [true, undefined]);
+    await rpc(U.w1, 'withdraw_shift_request', [r.id]);
+
+    // at clock-in
+    const live = (await one(`insert into public.shifts (client_id, caregiver_id, start_time, end_time, support_family)
+      values ('${CL6}','${CG.w2}', now() - interval '30 minutes', now() + interval '3 hours','community') returning id`)).id;
+    await setOrg(`funding_check = 'block'`);
+    await rejects(rpc(U.w2, 'start_shift', [live, SYD.lat, SYD.lng]), /funding_exceeded/);
+    const office = await rpc(U.office, 'shift_funding', [live]);
+    assert.equal(office[0].over, true);
+    assert.ok(Number(office[0].estimate) > 100);
+    await rejects(rpc(U.w2, 'shift_funding', [live]), /forbidden/);
+    await setOrg(`funding_check = 'warn'`);
+    await rpc(U.w2, 'start_shift', [live, SYD.lat, SYD.lng]);
+  });
+
+  test('auto-approve puts requests straight on the schedule', async () => {
+    await setOrg(`staff_request_mode = 'auto', funding_check = 'off'`);
+    const r = await rpc(U.w1, 'request_shift', [{ client_id: CL5, date: '2036-07-01', start: '09:00', end: '10:00' }]);
+    assert.equal(r.status, 'approved');
+    assert.equal((await one(`select caregiver_id from public.shifts where id = $1`, [r.shift_id])).caregiver_id, CG.w1);
+    await rejects(rpc(U.w1, 'request_shift', [{ client_id: CL5, date: '2036-07-01', start: '09:30', end: '10:30' }]), /worker_clash/);
+    await setOrg(`staff_request_mode = 'review', staff_shift_create = false, staff_shift_edits = false`);
+  });
+});
+
+describe('email notices, hours already worked, provider travel', () => {
+  const CL5 = '20000000-0000-0000-0000-000000000005';
+  const setOrg = (sql) => db.query(`update public.organisation set ${sql}`);
+  const day = async (offset) => (await one(`select ${local(`(now() + interval '${offset} days')`, 'YYYY-MM-DD')} d`)).d;
+  const note = (user, type) => db.query(`insert into public.notifications (user_id, title, message, type) values ($1, 'Hello', 'Body text', $2)`, [user, type]);
+  const outbox = () => q(`select * from public.email_outbox order by created_at, id`);
+
+  test('notifications of the chosen kinds are queued as emails; only the server sends them', async () => {
+    await db.query(`delete from public.email_outbox`);
+    await setOrg(`email_notices = '{}'`);
+    await note(U.w1, 'shift_request');
+    assert.equal((await outbox()).length, 0, 'off by default');
+    await rejects(setOrg(`email_notices = '{everything}'`), /email_notices_check/);
+    await setOrg(`email_notices = '{requests,cancellations}'`);
+    await note(U.w1, 'shift_request');
+    await note(U.w1, 'shift');
+    await note(U.w2, 'shift_cancelled');
+    const rows = await outbox();
+    assert.deepEqual(rows.map((r) => [r.to_email, r.category]), [['w1@x.test', 'requests'], ['w2@x.test', 'cancellations']]);
+    assert.equal(rows[0].subject, 'Hello');
+
+    // office can see the queue, staff cannot, and nobody signed in can send
+    assert.equal((await as(db, U.office, async () => (await db.query(`select id from public.email_outbox`)).rows)).length, 2);
+    assert.equal((await as(db, U.w1, async () => (await db.query(`select id from public.email_outbox`)).rows)).length, 0);
+    await rejects(rpc(U.office, 'claim_emails', [5]), /permission denied/);
+
+    const claimed = await q(`select * from public.claim_emails(1)`);
+    assert.equal(claimed.length, 1);
+    assert.equal(claimed[0].status, 'sending');
+    assert.equal((await q(`select * from public.claim_emails(5)`)).length, 1, 'a claimed email is not handed out twice');
+    await db.query(`select public.finish_email($1, true)`, [claimed[0].id]);
+    assert.equal((await one(`select status from public.email_outbox where id = $1`, [claimed[0].id])).status, 'sent');
+    // failures are retried, then given up on
+    const other = rows.find((r) => r.id !== claimed[0].id).id;
+    await db.query(`select public.finish_email($1, false, 'bounce')`, [other]);
+    assert.equal((await one(`select status from public.email_outbox where id = $1`, [other])).status, 'queued');
+    await db.query(`update public.email_outbox set attempts = 3 where id = $1`, [other]);
+    await db.query(`select public.finish_email($1, false, 'bounce')`, [other]);
+    assert.equal((await one(`select status from public.email_outbox where id = $1`, [other])).status, 'failed');
+    // stale ones are skipped, not sent late
+    await note(U.w1, 'shift_request');
+    await db.query(`update public.email_outbox set created_at = now() - interval '3 days' where status = 'queued'`);
+    assert.equal((await q(`select * from public.claim_emails(5)`)).length, 0);
+    await setOrg(`email_notices = '{}'`);
+  });
+
+  test('staff can send hours they already worked, which always wait for the office', async () => {
+    await setOrg(`staff_shift_create = true, staff_shift_edits = true, staff_request_mode = 'auto', funding_check = 'off', staff_past_days = 0`);
+    const d2 = await day(-2);
+    const ask = { client_id: CL5, date: d2, start: '09:00', end: '11:00', note: 'Covered for Sam' };
+    await rejects(rpc(U.w1, 'request_shift', [ask]), /in_past/);
+    await setOrg(`staff_past_days = 3`);
+    assert.equal((await rpc(U.w1, 'staff_shift_options')).past_days, 3);
+    await rejects(rpc(U.w1, 'request_shift', [{ ...ask, date: await day(-10) }]), /too_old: .*last 3 days/);
+    const now = await one(`select ${local(`(now() - interval '1 hour')`, 'YYYY-MM-DD')} d, ${local(`(now() - interval '1 hour')`, 'HH24:MI')} s, ${local(`(now() + interval '1 hour')`, 'HH24:MI')} e`);
+    await rejects(rpc(U.w1, 'request_shift', [{ client_id: CL5, date: now.d, start: now.s, end: now.e }]), /in_progress/);
+
+    const r = await rpc(U.w1, 'request_shift', [ask]);
+    assert.deepEqual([r.status, r.past], ['pending', true], 'not auto-approved');
+    assert.equal((await one(`select title from public.notifications where user_id = $1 order by "timestamp" desc, id desc limit 1`, [U.office])).title, 'Hours worked to check');
+    const shiftId = await rpc(U.office, 'decide_shift_request', [r.id, true, null]);
+    const s = await one(`select status, hours_worked from public.shifts where id = $1`, [shiftId]);
+    assert.equal(s.status, 'Completed');
+    assert.equal(Number(s.hours_worked), 2);
+    const w = await one(`select ${local('clock_in_time', 'HH24:MI')} i, ${local('clock_out_time', 'HH24:MI')} o from public.shift_workers where shift_id = $1 and caregiver_id = $2`, [shiftId, CG.w1]);
+    assert.deepEqual([w.i, w.o], ['09:00', '11:00']);
+    assert.match((await one(`select message from public.notifications where user_id = $1 order by "timestamp" desc, id desc limit 1`, [U.w1])).message, /are recorded/);
+  });
+
+  test('a finished shift can be corrected with the hours worked, even with no clock-in', async () => {
+    const d2 = await day(-2);
+    const { shift_ids: [a] } = await create({ client_ids: [CL5], worker_ids: [CG.w1], date: d2, support_family: 'community', blocks: [{ start_time: '13:00', end_time: '15:00' }] });
+    await rejects(rpc(U.w1, 'request_shift', [{ shift_id: a, date: await day(5), start: '13:00', end: '15:00' }]), /times you actually worked/);
+    const r = await rpc(U.w1, 'request_shift', [{ shift_id: a, date: d2, start: '13:00', end: '15:30' }]);
+    assert.equal(r.status, 'pending');
+    const req = await one(`select past, before from public.shift_requests where id = $1`, [r.id]);
+    assert.equal(req.past, true);
+    assert.equal(req.before.no_clock, true);
+    await rpc(U.office, 'decide_shift_request', [r.id, true, null]);
+    const s = await one(`select status, ${local('end_time', 'HH24:MI')} e, hours_worked from public.shifts where id = $1`, [a]);
+    assert.deepEqual([s.status, s.e, Number(s.hours_worked)], ['Completed', '15:30', 2.5]);
+    await setOrg(`staff_past_days = 0, staff_request_mode = 'review'`);
+    await rejects(rpc(U.w1, 'request_shift', [{ shift_id: a, date: d2, start: '13:00', end: '16:00' }]), /started: this shift has finished/);
+    await setOrg(`staff_shift_create = false, staff_shift_edits = false`);
+  });
+
+  test('provider travel is capped by the MMM area and billed at the support rate', async () => {
+    await db.query(`update public.clients set mmm = 4 where id = $1`, [CL5]);
+    const { shift_ids: [a] } = await create({ client_ids: [CL5], worker_ids: [CG.w1], date: '2036-08-01', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rpc(U.w1, 'log_trip', [a, 'to_shift', 25, null, null, null, null, 75]);
+    await rpc(U.w1, 'log_trip', [a, 'return', 25, null, null, null, null, 20]);
+    await rpc(U.w1, 'log_trip', [a, 'in_shift', 5, null, null, null, null, 15]);
+    await rejects(rpc(U.w1, 'log_trip', [a, 'to_shift', 5, null, null, null, null, 0]), /travel time/);
+    await rejects(rpc(U.w1, 'shift_travel', [a]), /forbidden/);
+    const t = await rpc(U.office, 'shift_travel', [a]);
+    assert.deepEqual([t.mmm, t.cap, t.billed], [4, 60, false]);
+    assert.deepEqual(t.trips.map((x) => [x.kind, x.minutes, x.claimable]).sort(), [['return', 20, 20], ['to_shift', 75, 60]]);
+
+    assert.equal(Number(await rpc(U.office, 'bill_shift_travel', [a, false])), 1, '75 min capped to 60, return not billed');
+    const c = await one(`select quantity, unit_price, description from public.shift_charges where shift_id = $1 and charge_kind = 'travel'`, [a]);
+    assert.equal(Number(c.quantity), 1);
+    assert.ok(Number(c.unit_price) > 0);
+    assert.match(c.description, /60 min, MMM 4/);
+    await rejects(rpc(U.office, 'bill_shift_travel', [a, true]), /already_billed/);
+    await db.query(`delete from public.shift_charges where shift_id = $1`, [a]);
+    assert.equal(Number(await rpc(U.office, 'bill_shift_travel', [a, true])), 1.33, 'with the return trip');
+    // remote areas have no set limit
+    await db.query(`update public.clients set mmm = 6 where id = $1`, [CL5]);
+    assert.equal((await rpc(U.office, 'shift_travel', [a])).cap, null);
+  });
+});
+
+describe('split shifts', () => {
+  const CL5 = '20000000-0000-0000-0000-000000000005';
+  const at = (day, hhmm) => one(`select ($1::date + $2::time) at time zone 'Australia/Sydney' t`, [day, hhmm]).then((r) => r.t.toISOString());
+  const segs = (shift) => q(`select item_number, units::float u, bill_amount::float amt, ${local('seg_start', 'HH24:MI')} st from public.shift_segments where shift_id = $1 and client_id = $2 order by seg_start`, [shift, CL5]);
+
+  before(async () => {
+    await db.exec(`
+      insert into public.support_families (family_key,label,default_worker_level) values ('therapy','Therapy','level_2') on conflict do nothing;
+      insert into public.support_items (item_number,name,family_key,time_band,ratio,unit,is_sleepover,price_national) values
+        ('TH1','Therapy session','therapy','weekday_day','1:1','Hour',false,190) on conflict do nothing;
+      update public.clients set price_region = 'national', mmm = null where id = '${CL5}';
+    `);
+  });
+
+  test('one client billed in parts, each with its own service; office only; parts cannot overlap or spill out', async () => {
+    const day = '2036-09-02'; // a Tuesday
+    const { shift_ids: [a] } = await create({ client_ids: [CL5], worker_ids: [CG.w2], date: day, support_family: 'community', blocks: [{ start_time: '09:00', end_time: '13:00' }] });
+    assert.deepEqual((await segs(a)).map((s) => [s.item_number, s.u]), [['WD11', 4]]);
+
+    const parts = [
+      { start_time: await at(day, '09:00'), end_time: await at(day, '11:00'), support_family: 'community', label: 'Shopping' },
+      { start_time: await at(day, '11:00'), end_time: await at(day, '13:00'), support_family: 'therapy' },
+    ];
+    await rejects(rpc(U.w2, 'set_client_splits', [a, CL5, JSON.stringify(parts)]), /forbidden/);
+    await rejects(rpc(U.office, 'set_client_splits', [a, CL5, JSON.stringify([parts[0], { ...parts[1], start_time: await at(day, '10:30') }])]), /overlap/);
+    await rejects(rpc(U.office, 'set_client_splits', [a, CL5, JSON.stringify([{ ...parts[1], end_time: await at(day, '14:00') }])]), /outside_shift/);
+    await rejects(rpc(U.office, 'set_client_splits', [a, CL[0], JSON.stringify(parts)]), /not on this shift/);
+
+    assert.equal(await rpc(U.office, 'set_client_splits', [a, CL5, JSON.stringify(parts)]), 2);
+    assert.deepEqual((await segs(a)).map((s) => [s.item_number, s.u, s.amt]), [['WD11', 2, 120], ['TH1', 2, 380]]);
+    // the worker on the shift can see the parts, others cannot
+    assert.equal((await as(db, U.w2, async () => (await db.query(`select label from public.shift_splits where shift_id = $1 order by start_time`, [a])).rows))[0].label, 'Shopping');
+    assert.equal((await as(db, U.w3, async () => (await db.query(`select 1 from public.shift_splits where shift_id = $1`, [a])).rows)).length, 0);
+
+    // moving the shift moves the parts; shortening it trims them
+    await rpc(U.office, 'reschedule_shift', [a, '10:00', '14:00', 'this', null]);
+    assert.deepEqual((await segs(a)).map((s) => [s.item_number, s.st]), [['WD11', '10:00'], ['TH1', '12:00']]);
+    await rpc(U.office, 'reschedule_shift', [a, '10:00', '13:00', 'this', null]);
+    assert.deepEqual((await segs(a)).map((s) => [s.item_number, s.u]), [['WD11', 2], ['TH1', 1]]);
+
+    // removing the split bills the whole shift again
+    assert.equal(await rpc(U.office, 'set_client_splits', [a, CL5, '[]']), 0);
+    assert.deepEqual((await segs(a)).map((s) => [s.item_number, s.u]), [['WD11', 3]]);
+    assert.ok(await one(`select 1 from public.activity_log where shift_id = $1 and action = 'split_removed'`, [a]));
+  });
+
+  test('a fixed price guide item can bill a part, and approved shifts are locked', async () => {
+    const day = '2036-09-03';
+    const { shift_ids: [a] } = await create({ client_ids: [CL5], worker_ids: [CG.w2], date: day, support_family: 'community', blocks: [{ start_time: '09:00', end_time: '10:00' }] });
+    await rpc(U.office, 'set_client_splits', [a, CL5, JSON.stringify([{ start_time: await at(day, '09:00'), end_time: await at(day, '09:30'), item_number: 'TH1' }])]);
+    assert.deepEqual((await segs(a)).map((s) => [s.item_number, s.u]), [['TH1', 0.5]], 'only the parts are billed');
+    await db.query(`update public.shifts set approved_at = now() where id = $1`, [a]);
+    await rejects(rpc(U.office, 'set_client_splits', [a, CL5, '[]']), /shift_locked/);
+  });
+});
+
+describe('teams and adverts', () => {
+  const T1 = '40000000-0000-0000-0000-000000000001';
+  const offers = (shift) => q(`select c.name, o.state, o.reply from public.shift_offers o join public.caregivers c on c.id = o.caregiver_id where o.shift_id = $1 order by c.name`, [shift]);
+  const notes = (user, type) => q(`select title, message from public.notifications where user_id = $1 and type = $2 order by "timestamp"`, [user, type]);
+  const mine = (user) => as(db, user, async () => (await db.query(`select public.my_adverts() r`)).rows[0].r);
+
+  before(async () => {
+    await as(db, U.office, () => db.query(`insert into public.staff_teams (id, name) values ($1, 'Weekend team')`, [T1]));
+    await as(db, U.office, () => db.query(`insert into public.staff_team_members (team_id, caregiver_id) values ($1, $2), ($1, $3)`, [T1, CG.w1, CG.w2]));
+  });
+
+  test('advertise to a team and a person; replies reach the sender; filling the shift closes the rest', async () => {
+    const { shift_ids: [a] } = await create({ client_ids: [CL[1]], worker_ids: [], date: '2036-10-07', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(rpc(U.w1, 'advertise_shift', [a, [], [T1], 'Can anyone help?']), /forbidden/);
+    await rejects(rpc(U.office, 'advertise_shift', [a, [], [T1], '  ']), /480 characters/);
+
+    const sent = await rpc(U.office, 'advertise_shift', [a, [CG.w3], [T1], 'Tue 9-11am with Dev. Reply in the app.']);
+    assert.deepEqual(sent, { sent: 3, busy: 0 });
+    assert.deepEqual((await offers(a)).map((o) => o.state), ['offered', 'offered', 'offered']);
+    assert.equal((await notes(U.w1, 'advert'))[0].message, 'Tue 9-11am with Dev. Reply in the app.');
+    // the worker sees the advert, with client first names only
+    const [ad] = await mine(U.w1);
+    assert.equal(ad.clients, 'Dev');
+    assert.equal(ad.state, 'offered');
+    // team members can see their own membership only
+    assert.equal((await as(db, U.w3, async () => (await db.query(`select 1 from public.staff_team_members`)).rows)).length, 0);
+
+    assert.equal(await rpc(U.w1, 'answer_advert', [a, true, 'Happy to']), 'interested');
+    assert.equal(await rpc(U.w3, 'answer_advert', [a, true, null]), 'interested');
+    assert.equal(await rpc(U.w2, 'answer_advert', [a, false, null]), 'declined');
+    const replies = await notes(U.office, 'advert_reply');
+    assert.equal(replies.length, 2, 'a bare "no" does not notify');
+    assert.match(replies[0].message, /"Happy to"/);
+    assert.equal((await notes(U.admin, 'advert_reply')).length, 0, 'only the person who sent it hears back');
+
+    // the office puts Wendy on the shift: her advert is accepted, the rest close, Wren is told
+    await db.query(`insert into public.shift_workers (shift_id, caregiver_id, role) values ($1, $2, 'primary')`, [a, CG.w1]);
+    assert.deepEqual((await offers(a)).map((o) => [o.name, o.state]), [['Walt Two', 'filled'], ['Wendy One', 'accepted'], ['Wren Three', 'filled']]);
+    assert.equal((await notes(U.w3, 'advert')).at(-1).title, 'Shift filled');
+    assert.equal((await notes(U.w2, 'advert')).at(-1).title, 'Shift available', 'people who said no are not told');
+    assert.deepEqual(await mine(U.w3), []);
+    await rejects(rpc(U.w3, 'answer_advert', [a, true, null]), /unavailable/);
+    await rejects(rpc(U.office, 'advertise_shift', [a, [CG.w2], [], 'Again']), /all the staff it needs/);
+  });
+
+  test('first yes takes the shift when the organisation allows it; busy people are skipped; withdraw', async () => {
+    await db.query(`update public.organisation set advert_auto_assign = true`);
+    try {
+      const { shift_ids: [a] } = await create({ client_ids: [CL[1]], worker_ids: [], date: '2036-10-08', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      const { shift_ids: [b] } = await create({ client_ids: [CL[2]], worker_ids: [], date: '2036-10-08', support_family: 'community', blocks: [{ start_time: '10:00', end_time: '12:00' }] });
+      await rpc(U.office, 'advertise_shift', [a, [CG.w2, CG.w3], [], 'Wed morning']);
+      assert.equal(await rpc(U.w2, 'answer_advert', [a, true, 'On my way']), 'assigned');
+      assert.ok(await one(`select 1 from public.shift_workers where shift_id = $1 and caregiver_id = $2`, [a, CG.w2]));
+      assert.equal((await notes(U.office, 'advert_reply')).at(-1).title, 'Walt Two took an advertised shift');
+      assert.deepEqual((await offers(a)).map((o) => o.state), ['accepted', 'filled']);
+
+      // Walt now works 9-11, so an advert for 10-12 skips him
+      await rejects(rpc(U.office, 'advertise_shift', [b, [CG.w2], [], 'Wed 10-12']), /no_recipients/);
+      assert.deepEqual(await rpc(U.office, 'advertise_shift', [b, [CG.w3], [T1], 'Wed 10-12']), { sent: 2, busy: 1 });
+      assert.equal(await rpc(U.office, 'withdraw_advert', [b]), 2);
+      assert.deepEqual(await mine(U.w1), []);
+      await rejects(rpc(U.w1, 'answer_advert', [b, true, null]), /no longer open/);
+    } finally {
+      await db.query(`update public.organisation set advert_auto_assign = false`);
+    }
+  });
+
+  test('shift types: built-in Sleepover cannot be archived; external IDs; office cannot make built-in types', async () => {
+    const sl = await one(`select id, is_system, sleepover from public.shift_types where lower(name) = 'sleepover' and active`);
+    assert.equal(sl.is_system, true);
+    assert.equal(sl.sleepover, true);
+    await rejects(as(db, U.office, () => db.query(`update public.shift_types set active = false where id = $1`, [sl.id])), /cannot be archived/);
+    await rejects(as(db, U.office, () => db.query(`delete from public.shift_types where id = $1`, [sl.id])), /cannot be removed/);
+    await as(db, U.office, () => db.query(`update public.shift_types set sleepover = false, is_system = false, external_id = 'SLP' where id = $1`, [sl.id]));
+    assert.deepEqual({ ...(await one(`select is_system, sleepover, external_id from public.shift_types where id = $1`, [sl.id])) }, { is_system: true, sleepover: true, external_id: 'SLP' });
+    await as(db, U.office, () => db.query(`insert into public.shift_types (name, is_system, external_id) values ('Active night', true, 'AN1')`));
+    assert.equal((await one(`select is_system from public.shift_types where name = 'Active night'`)).is_system, false);
+    await rejects(as(db, U.office, () => db.query(`insert into public.shift_types (name, external_id) values ('Other', 'an1')`)), /duplicate|unique/);
+  });
+
+  test('client types and job titles', async () => {
+    await as(db, U.admin, () => db.query(`update public.organisation set client_types = '{SIL,"Day program"}', job_titles = '{"Registered Nurse"}'`));
+    await as(db, U.office, () => db.query(`update public.caregivers set job_title = 'Registered Nurse' where id = $1`, [CG.w3]));
+    assert.equal((await one(`select job_title from public.caregivers where id = $1`, [CG.w3])).job_title, 'Registered Nurse');
+    await rejects(db.query(`update public.clients set client_type = '' where id = $1`, [CL[1]]), /check/);
+  });
+});
+
+describe('draft rosters, copy roster, hand back, site display', () => {
+  const MAPLE = '30000000-0000-0000-0000-000000000001';
+  const KIOSK = '00000000-0000-0000-0000-0000000000c1';
+  const sees = async (user, id) => (await as(db, user, () => db.query(`select id from public.shifts where id = $1`, [id]))).rows.length === 1;
+  const notesFor = (user, shift) => q(`select title, message, type from public.notifications where user_id = $1 and data->>'shift_id' = $2 order by "timestamp"`, [user, shift]);
+  const lastNote = async (user) => one(`select title, message, type, data from public.notifications where user_id = $1 order by "timestamp" desc, id desc limit 1`, [user]);
+  const mk = async (p) => (await create({ support_family: 'community', ...p })).shift_ids;
+
+  test('draft rostering: staff only see published shifts and get one summary when the roster goes out', async () => {
+    await rejects(rpc(U.w1, 'set_draft_rostering', [true, null]), /forbidden/);
+    assert.deepEqual(await rpc(U.office, 'set_draft_rostering', [true, null]), { on: true, unpublished: 0 });
+    try {
+      const [a] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2036-11-03', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      assert.equal((await one(`select published from public.shifts where id = $1`, [a])).published, false);
+      assert.equal(await sees(U.w1, a), false, 'a draft is hidden from the worker on it');
+      assert.equal((await as(db, U.w1, () => db.query(`select 1 from public.shift_workers where shift_id = $1`, [a]))).rows.length, 0);
+      assert.equal((await notesFor(U.w1, a)).length, 0, 'no message about a draft');
+      assert.equal(await sees(U.office, a), true);
+
+      assert.deepEqual(await rpc(U.office, 'publish_roster', [[a]]), { published: 1, staff: 1, unassigned: 0 });
+      assert.equal(await sees(U.w1, a), true);
+      assert.equal((await lastNote(U.w1)).title, 'New shift');
+
+      const [b] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2036-11-04', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      const [c] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2036-11-06', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      const [d] = await mk({ client_ids: [CL[1]], worker_ids: [], date: '2036-11-07', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      assert.deepEqual(await rpc(U.office, 'publish_roster', [[b, c, d]]), { published: 3, staff: 1, unassigned: 1 });
+      const sum = await lastNote(U.w1);
+      assert.equal(sum.title, 'Your roster is out');
+      assert.match(sum.message, /2 shifts from Tue 04 Nov to Thu 06 Nov/);
+
+      // back to draft: the worker is told, without a link to the hidden shift
+      assert.deepEqual(await rpc(U.office, 'unpublish_roster', [[b]]), { unpublished: 1, staff: 1 });
+      assert.equal(await sees(U.w1, b), false);
+      const told = await lastNote(U.w1);
+      assert.equal(told.title, 'Shift taken back for changes');
+      assert.equal(told.data.shift_id, undefined);
+
+      // offering a draft to everyone publishes it
+      const [e] = await mk({ client_ids: [CL[2]], worker_ids: [], date: '2036-11-08', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      await rpc(U.office, 'publish_shift', [e]);
+      assert.equal((await one(`select published from public.shifts where id = $1`, [e])).published, true);
+      assert.equal(await sees(U.w2, e), true, 'everyone can see an open shift');
+    } finally {
+      const off = await rpc(U.office, 'set_draft_rostering', [false, null]);
+      assert.equal(off.on, false);
+      assert.ok(off.published >= 1, 'turning it off publishes the drafts');
+    }
+    assert.equal((await one(`select count(*)::int n from public.shifts where not published and not deleted and end_time > now()`)).n, 0);
+  });
+
+  test('copy roster: dry run first, duplicates and recurring skipped, staff on leave left off, one summary', async () => {
+    const [a] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2036-12-01', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    const [b] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w2], date: '2036-12-02', blocks: [{ start_time: '13:00', end_time: '15:00' }] });
+    const [c] = await mk({ client_ids: [CL[2]], worker_ids: [CG.w3], date: '2036-12-03', blocks: [{ start_time: '10:00', end_time: '12:00' }] });
+    await rpc(U.office, 'set_shift_details', [[c], { tasks: [{ label: 'Lunch', mandatory: true }] }]).catch(() =>
+      db.query(`insert into public.shift_tasks (shift_id, label, mandatory) values ($1, 'Lunch', true)`, [c]));
+    await mk({ client_ids: [CL[3]], worker_ids: [], date: '2036-12-04', blocks: [{ start_time: '10:00', end_time: '11:00' }], repeat: { freq: 'daily', until: '2036-12-05' } });
+    await mk({ client_ids: [CL[0]], worker_ids: [], date: '2036-12-08', blocks: [{ start_time: '09:00', end_time: '11:00' }] }); // already there
+    await db.query(`insert into public.time_off_requests (caregiver_id, start_date, end_date, status) values ($1, '2036-12-09', '2036-12-09', 'Approved')`, [CG.w2]);
+
+    await rejects(rpc(U.w1, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-08']), /forbidden/);
+    await rejects(rpc(U.office, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-05']), /overlap/);
+
+    const before = (await one(`select count(*)::int n from public.shifts`)).n;
+    const dry = await rpc(U.office, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-08', true, true]);
+    assert.equal(dry.created, 2);
+    assert.equal(dry.duplicates, 1);
+    assert.equal(dry.recurring, 2);
+    assert.deepEqual(dry.dropped.map((x) => [x.staff, x.reason, x.date]), [['Walt Two', 'leave', '2036-12-09']]);
+    assert.equal((await one(`select count(*)::int n from public.shifts`)).n, before, 'a dry run changes nothing');
+
+    const w3Before = (await q(`select 1 from public.notifications where user_id = $1`, [U.w3])).length;
+    const run = await rpc(U.office, 'copy_roster', ['2036-12-01', '2036-12-07', '2036-12-08']);
+    assert.equal(run.created, 2);
+    assert.equal(run.shift_ids.length, 2);
+    const copies = await q(`select s.id, s.client_id, to_char(s.start_time at time zone 'Australia/Sydney', 'YYYY-MM-DD HH24:MI') st,
+                                   (select array_agg(caregiver_id) from public.shift_workers w where w.shift_id = s.id) ws,
+                                   (select count(*)::int from public.shift_tasks t where t.shift_id = s.id) tasks
+                              from public.shifts s where s.id = any ($1) order by s.start_time`, [run.shift_ids]);
+    assert.deepEqual(copies.map((x) => [x.st, x.ws, x.tasks]), [['2036-12-09 13:00', null, 0], ['2036-12-10 10:00', [CG.w3], 1]]);
+    assert.equal((await q(`select 1 from public.notifications where user_id = $1`, [U.w3])).length, w3Before + 1, 'one message, not one per shift');
+    assert.ok(a && b);
+  });
+
+  test('hand back: off by default, needs a reason, respects the cut-off and locks, can go to the job board', async () => {
+    const [a] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2036-12-20', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(rpc(U.w1, 'hand_back_shift', [a, 'Sick']), /not_allowed/);
+    await db.query(`update public.organisation set handback_enabled = true, handback_hours = 48, handback_to_board = true`);
+    try {
+      await db.query(`insert into public.client_caregivers (client_id, caregiver_id) values ($1, $2) on conflict do nothing`, [CL[1], CG.w2]);
+      await rejects(rpc(U.w2, 'hand_back_shift', [a, 'Not mine']), /not_assigned/);
+      await rejects(rpc(U.w1, 'hand_back_shift', [a, ' ']), /reason_required/);
+      assert.deepEqual(await rpc(U.w1, 'hand_back_shift', [a, 'Family emergency']), { board: true, told: 1 });
+      const s = await one(`select caregiver_id, shift_publish_state from public.shifts where id = $1`, [a]);
+      assert.deepEqual({ ...s }, { caregiver_id: null, shift_publish_state: 'offered' });
+      const office = (await notesFor(U.office, a)).at(-1);
+      assert.equal(office.type, 'handback');
+      assert.match(office.message, /Wendy One can't do .*: Family emergency\. It's on the job board and 1 of the client's regular staff were told\./);
+      assert.equal((await notesFor(U.w2, a)).at(-1).title, 'Shift up for grabs');
+      assert.equal((await one(`select reason from public.activity_log where shift_id = $1 and action = 'shift_handed_back'`, [a])).reason, 'Family emergency');
+      // the regular team member can take it
+      await rpc(U.w2, 'accept_offered_shift', [a]);
+
+      const [b] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2036-12-21', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+      await db.query(`update public.shifts set allow_handback = false where id = $1`, [b]);
+      await rejects(rpc(U.w1, 'hand_back_shift', [b, 'Busy']), /locked/);
+
+      const soon = (await one(`insert into public.shifts (client_id, start_time, end_time) values ($1, now() + interval '3 hours', now() + interval '5 hours') returning id`, [CL[2]])).id;
+      await db.query(`insert into public.shift_workers (shift_id, caregiver_id, role) values ($1, $2, 'primary')`, [soon, CG.w3]);
+      await rejects(rpc(U.w3, 'hand_back_shift', [soon, 'Car broke down']), /too_late: .*48 hours/);
+    } finally {
+      await db.query(`update public.organisation set handback_enabled = false, handback_to_board = false`);
+    }
+  });
+
+  test('site display: read-only roster for its sites, signed notes, incidents alert the office', async () => {
+    await db.query(`insert into auth.users (id, email) values ($1, 'kiosk@x.test')`, [KIOSK]);
+    await db.query(`insert into public.profiles (id, email, first_name, last_name, role) values ($1, 'kiosk@x.test', 'Maple', 'Display', 'kiosk')`, [KIOSK]);
+    await as(db, U.office, () => db.query(`insert into public.kiosk_sites (profile_id, site_id) values ($1, $2)`, [KIOSK, MAPLE]));
+    const [here] = await mk({ client_ids: [CL[0]], worker_ids: [CG.w1], site_id: MAPLE, date: '2036-12-15', blocks: [{ start_time: '07:00', end_time: '15:00' }] });
+    const [away] = await mk({ client_ids: [CL[1]], worker_ids: [CG.w2], date: '2036-12-15', blocks: [{ start_time: '07:00', end_time: '15:00' }] });
+
+    await rejects(rpc(U.office, 'kiosk_board', ['2036-12-15', '2036-12-15']), /forbidden/);
+    const board = await rpc(KIOSK, 'kiosk_board', ['2036-12-15', '2036-12-15']);
+    assert.deepEqual(board.sites.map((s) => s.name), ['Maple House']);
+    assert.deepEqual(board.shifts.map((s) => s.id), [here]);
+    assert.deepEqual(board.shifts[0].clients.map((c) => c.name), ['Cara C.']);
+    assert.deepEqual(board.shifts[0].staff.map((c) => c.name), ['Wendy O.']);
+    assert.equal(board.display, 'Maple Display');
+    assert.equal((await as(db, KIOSK, () => db.query(`select 1 from public.shifts`))).rows.length, 0, 'no direct table access');
+    assert.equal((await as(db, KIOSK, () => db.query(`select 1 from public.clients`))).rows.length, 0);
+
+    await rejects(rpc(KIOSK, 'kiosk_add_note', [here, 'incident', ' ', 'Fell in the garden']), /add your name/);
+    await rejects(rpc(KIOSK, 'kiosk_add_note', [away, 'progress', 'Sam', 'Hello']), /not_found/);
+    await rpc(KIOSK, 'kiosk_add_note', [here, 'progress', 'Sam K', 'Good morning, ate breakfast']);
+    await rpc(KIOSK, 'kiosk_add_note', [here, 'incident', 'Sam K', 'Cara slipped in the garden, no injury']);
+    const ns = await rpc(KIOSK, 'kiosk_notes', [here]);
+    assert.deepEqual(ns.map((n) => [n.kind, n.author]), [['incident', 'Sam K'], ['progress', 'Sam K']]);
+    const alert = (await notesFor(U.office, here)).at(-1);
+    assert.equal(alert.type, 'kiosk_alert');
+    assert.equal(alert.title, 'Incident reported at Maple House');
+    assert.equal((await rpc(KIOSK, 'kiosk_board', ['2036-12-15', '2036-12-15'])).shifts[0].notes, 2);
+    await rejects(rpc(U.w1, 'kiosk_notes', [here]), /forbidden/);
+  });
+});
+
+describe('shared living, suggestions, overtime and bonuses, company vehicles', () => {
+  const MAPLE = '30000000-0000-0000-0000-000000000001';
+  const KIOSK = '00000000-0000-0000-0000-0000000000c1';
+  const DAY = [
+    { start: '06:00', end: '08:00', label: 'Morning', staff: 1, support_family: 'community' },
+    { start: '08:00', end: '18:00', label: 'Day', staff: 2, support_family: 'community' },
+    { start: '18:00', end: '22:00', label: 'Evening', staff: 1, support_family: 'community' },
+    { start: '22:00', end: '06:00', label: 'Sleepover', staff: 1, sleepover: true, item_number: 'SLP1' },
+  ];
+  const plan = (extra = {}) => rpc(U.office, 'plan_house_roster', [{
+    site_id: MAPLE, client_ids: [CL[0], CL[1]], from: '2037-02-02', to: '2037-02-03', blocks: DAY, ...extra }]);
+
+  test('house planner: billing shifts per resident, care cover per block, safe to re-run', async () => {
+    await rejects(rpc(U.w1, 'plan_house_roster', [{}]), /forbidden/);
+    await rejects(plan({ blocks: [DAY[0], DAY[2]] }), /block 2 should start at 08:00/);
+    await rejects(plan({ blocks: [{ ...DAY[0], support_family: null }] }), /needs a support item or family/);
+    await rejects(plan({ blocks: [...DAY, { start: '06:00', end: '07:00', staff: 1, support_family: 'community' }] }), /more than 24 hours/);
+
+    const dry = await plan({ dry_run: true });
+    assert.deepEqual({ ...dry, shift_ids: undefined }, { days: 2, billing: 4, cover: 8, duplicates: 0, staff_hours: 68, billed_hours: 96, shift_ids: undefined, dry_run: true });
+    assert.equal(dry.shift_ids.length, 0);
+
+    const run = await plan();
+    assert.equal(run.shift_ids.length, 12);
+    const again = await plan();
+    assert.deepEqual([again.billing, again.cover, again.duplicates], [0, 0, 12], 'running it again changes nothing');
+
+    const bill = await one(`select id, required_workers, pricing_warning, ${local('start_time')} st, ${local('end_time')} en
+                              from public.shifts where client_id = $1 and billing = 'billing' and id = any ($2) order by start_time limit 1`, [CL[0], run.shift_ids]);
+    assert.deepEqual([bill.required_workers, bill.pricing_warning, bill.st, bill.en], [0, null, '2037-02-02 06:00', '2037-02-03 06:00']);
+    const segs = await q(`select item_number, units::float u from public.shift_segments where shift_id = $1 order by seg_start`, [bill.id]);
+    assert.deepEqual(segs.at(-1), { item_number: 'SLP1', u: 1 }, 'a sleepover sold "each" bills one unit, not 8 hours');
+    assert.equal(segs.filter((s) => s.item_number === 'WD11').length >= 1, true);
+
+    const cover = await q(`select id, required_workers, (select count(*)::int from public.shift_clients c where c.shift_id = s.id) n,
+                                  (select count(*)::int from public.shift_segments g where g.shift_id = s.id) segs
+                             from public.shifts s where billing = 'cover' and id = any ($1) order by start_time`, [run.shift_ids]);
+    assert.deepEqual(cover.slice(0, 4).map((c) => [c.required_workers, c.n, c.segs]), [[1, 2, 0], [2, 2, 0], [1, 2, 0], [1, 2, 0]], 'cover is for everyone and never billed');
+
+    // nobody works a billing shift
+    await rejects(rpc(U.office, 'add_shift_worker', [bill.id, CG.w1]), /billing_only/);
+    await rejects(rpc(U.office, 'publish_shift', [bill.id]), /billing_only/);
+    assert.equal((await as(db, U.office, () => db.query(`select * from public.suggest_staff($1, 5)`, [bill.id]))).rows.length, 0);
+    await rpc(U.office, 'add_shift_worker', [cover[0].id, CG.w1]);
+    await rejects(rpc(U.office, 'set_billing_mode', [[cover[0].id], 'billing']), /take the staff off first/);
+
+    // house check: billed 2 x 24 h, 2 of 34 staff hours filled, the rest of the day has nobody
+    const [d1] = await rpc(U.office, 'house_check', [MAPLE, '2037-02-02', '2037-02-02']);
+    assert.deepEqual([d1.billed_hours, d1.residents, d1.cover_needed, d1.cover_filled, d1.open_shifts, d1.uncovered], [48, 2, 34, 2, 3, 1320]);
+
+    // the site display shows the people on site, not the paperwork
+    const board = await rpc(KIOSK, 'kiosk_board', ['2037-02-02', '2037-02-02']);
+    assert.equal(board.shifts.length, 4);
+
+    // copying keeps the billing mode and the parts
+    const cp = await rpc(U.office, 'copy_roster', ['2037-02-02', '2037-02-02', '2037-02-09', false, false, [CL[1]], null]);
+    const copied = await q(`select billing, (select count(*)::int from public.shift_splits p where p.shift_id = s.id) parts
+                              from public.shifts s where id = any ($1) order by billing`, [cp.shift_ids]);
+    assert.deepEqual(copied.map((c) => [c.billing, c.parts]), [['billing', 4], ['cover', 0], ['cover', 0], ['cover', 0], ['cover', 0]]);
+
+    // back to a normal shift: it needs a person again
+    await rpc(U.office, 'set_billing_mode', [[bill.id], 'standard']);
+    assert.equal((await one(`select required_workers from public.shifts where id = $1`, [bill.id])).required_workers, 1);
+
+    // finished billing shifts complete on their own, ready to approve
+    const past = (await one(`insert into public.shifts (client_id, start_time, end_time, billing) values ($1, now() - interval '30 hours', now() - interval '6 hours', 'billing') returning id`, [CL[2]])).id;
+    await db.query(`select public.sync_shift_statuses()`);
+    assert.equal((await one(`select status from public.shifts where id = $1`, [past])).status, 'Completed');
+    await rpc(U.office, 'approve_shift', [past, false]);
+  });
+
+  test('suggestions for a new shift respect leave, clashes and weekly hour limits', async () => {
+    const at = (t) => `2037-03-02 ${t}+11`;
+    await rejects(as(db, U.w1, () => db.query(`select * from public.suggest_staff_for($1, $2)`, [at('10:00'), at('12:00')])), /forbidden/);
+    const names = async (extra = []) => (await as(db, U.office, () => db.query(
+      `select name, reasons from public.suggest_staff_for($1, $2, $3, false, null, $4, 20)`, [at('10:00'), at('12:00'), [CL[3]], extra]))).rows
+      .filter((r) => ['Walt Two', 'Wendy One', 'Wren Three'].includes(r.name));
+    assert.deepEqual((await names()).map((r) => r.name), ['Walt Two', 'Wendy One', 'Wren Three']);
+
+    await mk2({ client_ids: [CL[3]], worker_ids: [CG.w1], date: '2037-03-02', blocks: [{ start_time: '11:00', end_time: '13:00' }] });
+    await mk2({ client_ids: [CL[3]], worker_ids: [CG.w2], date: '2037-03-03', blocks: [{ start_time: '09:00', end_time: '10:00' }] });
+    await db.query(`update public.caregivers set max_weekly_hours = 2 where id = $1`, [CG.w2]);
+    try {
+      const r = await names();
+      assert.deepEqual(r.map((x) => x.name), ['Wren Three'], 'Wendy is busy; Walt would go over his 2 hours');
+      await db.query(`update public.caregivers set max_weekly_hours = 3 where id = $1`, [CG.w2]);
+      const w = (await names()).find((x) => x.name === 'Walt Two');
+      assert.ok(w.reasons.includes('1.0 of 3.0 h this week'));
+      assert.deepEqual((await names([CG.w2])).map((x) => x.name), ['Wren Three'], 'people already chosen are left out');
+    } finally {
+      await db.query(`update public.caregivers set max_weekly_hours = null where id = $1`, [CG.w2]);
+    }
+  });
+
+  test('bonus is paid to each person; overtime adds the premium; both lock with approval', async () => {
+    const [a] = await mk2({ client_ids: [CL[2]], worker_ids: [CG.w3], date: '2037-03-04', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await db.query(`update public.shifts set bonus_amount = 50 where id = $1`, [a]);
+    await rejects(rpc(U.w3, 'set_worker_overtime', [a, CG.w3, true]), /forbidden/);
+    await rejects(rpc(U.office, 'set_worker_overtime', [a, CG.w1, true]), /not_found/);
+    await rpc(U.office, 'set_worker_overtime', [a, CG.w3, true]);
+    assert.equal(Number(await rpc(U.office, 'compute_worker_pay', [a, CG.w3, 2])), 170, '2 h x $40 x 1.5 + $50 bonus');
+    await rpc(U.office, 'set_worker_overtime', [a, CG.w3, false]);
+    assert.equal(Number(await rpc(U.office, 'compute_worker_pay', [a, CG.w3, 2])), 130);
+    await rpc(U.office, 'set_worker_overtime', [a, CG.w3, true]);
+    await rpc(U.office, 'approve_shift', [a, true]);
+    assert.equal(Number((await one(`select pay_amount from public.shift_workers where shift_id = $1`, [a])).pay_amount), 170);
+    await rejects(rpc(U.office, 'set_worker_overtime', [a, CG.w3, false]), /shift_locked/);
+    assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = $1 and action like 'overtime_%'`, [a])).n, 3);
+  });
+
+  test('company vehicles, per-km pay back, odometer rule, corrections and the travel review', async () => {
+    const [a] = await mk2({ client_ids: [CL[2]], worker_ids: [CG.w1], date: '2037-04-07', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    const car = (await as(db, U.office, () => db.query(`insert into public.vehicles (rego, description, rego_expiry) values ('xyz789', 'Van', '2038-01-01') returning id`))).rows[0].id;
+    const old = (await as(db, U.office, () => db.query(`insert into public.vehicles (rego, rego_expiry) values ('OLD111', '2037-01-01') returning id`))).rows[0].id;
+    await rejects(as(db, U.w1, () => db.query(`insert into public.vehicles (rego) values ('MINE1')`)), /row-level security/);
+    assert.equal((await as(db, U.w1, () => db.query(`select rego from public.vehicles where id = $1`, [car]))).rows.length, 1, 'staff can pick fleet vehicles');
+    await rejects(as(db, U.w1, () => db.query(`insert into public.mileage (caregiver_id, distance, date) values ($1, 999, '2037-04-07')`, [CG.w1])), /row-level security/);
+
+    const own = await rpc(U.w1, 'log_trip', [a, 'to_shift', 10, null, null, null, null, 20, null]);
+    const van = await rpc(U.w1, 'log_trip', [a, 'in_shift', 15, null, 'Shopping', null, null, null, car]);
+    await rejects(rpc(U.w1, 'log_trip', [a, 'in_shift', 5, null, null, null, null, null, old]), /vehicle_unregistered: OLD111/);
+    const trips = await q(`select id, vehicle_type, reimburse_amount::float r from public.mileage where id = any ($1) order by distance`, [[own, van]]);
+    assert.deepEqual(trips.map((t) => [t.vehicle_type, t.r]), [['Own car', 8.8], ['Company: XYZ789', 0]]);
+
+    await db.query(`update public.organisation set trip_odometer_required = true`);
+    try {
+      await rejects(rpc(U.w1, 'log_trip', [a, 'return', 10, null, null, null, null, 20, null]), /odometer_required/);
+      await rpc(U.w1, 'log_trip', [a, 'return', null, null, null, 1000, 1012, 20, null]);
+    } finally {
+      await db.query(`update public.organisation set trip_odometer_required = false`);
+    }
+
+    await rejects(rpc(U.w1, 'correct_trip', [own, 12, 'Map says 12']), /forbidden/);
+    await rejects(rpc(U.office, 'correct_trip', [own, 12, ' ']), /reason_required/);
+    await rpc(U.office, 'correct_trip', [own, 12, 'Map says 12']);
+    const fixed = await one(`select distance::float d, corrected_from::float f, reimburse_amount::float r from public.mileage where id = $1`, [own]);
+    assert.deepEqual({ ...fixed }, { d: 12, f: 10, r: 10.56 });
+
+    const review = await rpc(U.office, 'travel_review', ['2037-04-07', '2037-04-07']);
+    assert.equal(review.length, 3);
+    assert.deepEqual(review.find((t) => t.id === own).flags, ['corrected']);
+    assert.equal(review.find((t) => t.id === van).company, true);
+    await rejects(rpc(U.w1, 'travel_review', ['2037-04-07', '2037-04-07']), /forbidden/);
+
+    // paid back with the timesheet once the shift is approved
+    await rpc(U.office, 'approve_shift', [a, true]);
+    await db.query(`select public.ensure_pay_periods('2037-03-30', '2037-04-30')`);
+    const pp = (await one(`select id from public.pay_periods where '2037-04-07' between period_start and period_end`)).id;
+    await rpc(U.office, 'ensure_timesheets', [pp]);
+    const tt = await one(`select travel_km::float km, travel_pay::float pay, total_gross::float gross, gross_pay_segments::float g
+                            from public.timesheet_totals where caregiver_id = $1 and pay_period_id = $2`, [CG.w1, pp]);
+    assert.deepEqual([tt.km, tt.pay], [39, 21.12], 'own-car km only are paid: 12 + 12 at $0.88');
+    assert.equal(tt.gross, Math.round((tt.g + tt.pay) * 100) / 100);
+  });
+});
+
+async function mk2(p) { return (await rpc(U.office, 'create_shifts', [{ support_family: 'community', ...p }])).shift_ids; }
+
+describe('activity log, shift templates, sleepover auto clock-over', () => {
+  test('every change to people and settings is logged with who and what; nobody can rewrite the log', async () => {
+    await as(db, U.office, () => db.query(`update public.clients set phone = '0400 000 111' where id = $1`, [CL[2]]));
+    const row = await one(`select action, user_id, entity_id, meta from public.activity_log where entity = 'client' order by id desc limit 1`);
+    assert.equal(row.action, 'client_updated');
+    assert.equal(row.user_id, U.office);
+    assert.equal(row.entity_id, CL[2]);
+    assert.equal(row.meta.label, 'Eli Client');
+    assert.deepEqual(Object.keys(row.meta.changes), ['phone']);
+    assert.equal(row.meta.changes.phone[1], '0400 000 111');
+
+    const before = (await one(`select count(*)::int n from public.activity_log`)).n;
+    await db.query(`update public.caregivers set availability = 'On Shift' where id = $1`, [CG.w3]);
+    await db.query(`update public.caregivers set availability = 'Available' where id = $1`, [CG.w3]);
+    await as(db, U.office, () => db.query(`update public.clients set phone = phone where id = $1`, [CL[2]]));
+    assert.equal((await one(`select count(*)::int n from public.activity_log`)).n, before, 'routine status flips and no-op saves are not logged');
+
+    await as(db, U.admin, () => db.query(`update public.shift_types set colour = '#123456' where id = (select id from public.shift_types order by sort limit 1)`));
+    assert.ok(await one(`select 1 from public.activity_log where entity = 'shift_type' and action = 'shift_type_updated' and user_id = $1`, [U.admin]));
+
+    const rows = (await as(db, U.office, () => db.query(`select * from public.activity_feed(p_entity => 'client', p_entity_id => $1)`, [CL[2]]))).rows;
+    assert.equal(rows[0].user_name, 'Olly Office');
+    assert.equal(rows[0].label, 'Eli Client');
+    const found = (await as(db, U.office, () => db.query(`select * from public.activity_feed(p_search => '0400 000 111')`))).rows;
+    assert.ok(found.length >= 1, 'search looks inside the changes');
+    await rejects(as(db, U.w1, () => db.query(`select * from public.activity_feed()`)), /forbidden/);
+    assert.equal((await as(db, U.w1, () => db.query(`select id from public.activity_log`))).rows.length, 0, 'staff cannot read the log');
+
+    // tamper-proof
+    const del = await as(db, U.admin, () => db.query(`delete from public.activity_log where entity = 'client'`));
+    assert.equal(del.affectedRows ?? 0, 0);
+    const upd = await as(db, U.admin, () => db.query(`update public.activity_log set action = 'x' where entity = 'client'`));
+    assert.equal(upd.affectedRows ?? 0, 0);
+    await rejects(as(db, U.office, () => db.query(`insert into public.activity_log (action, entity, user_id) values ('client_deleted', 'client', $1)`, [U.office])), /row-level security/);
+    await rejects(as(db, U.office, () => db.query(`insert into public.activity_log (action, user_id) values ('sms_sent', $1)`, [U.admin])), /row-level security/);
+    await as(db, U.office, () => db.query(`insert into public.activity_log (action, user_id) values ('sms_sent', $1)`, [U.office]));
+  });
+
+  test('shift templates: office only, unique names, usage counted', async () => {
+    const body = { billing: 'standard', client_ids: [CL[0]], worker_ids: [CG.w1], blocks: [{ start_time: '09:00', end_time: '13:00' }] };
+    const t = (await as(db, U.office, () => db.query(`insert into public.shift_templates (name, description, body) values ('Cara weekday morning', 'Community access', $1) returning id, created_by`, [JSON.stringify(body)]))).rows[0];
+    assert.equal(t.created_by, U.office);
+    await rejects(as(db, U.office, () => db.query(`insert into public.shift_templates (name, body) values (' cara WEEKDAY morning', '{}')`)), /shift_templates_name_uq|duplicate/);
+    await rejects(as(db, U.office, () => db.query(`insert into public.shift_templates (name, body) values ('Bad', '[]')`)), /check/);
+    await rejects(as(db, U.w1, () => db.query(`insert into public.shift_templates (name, body) values ('Mine', '{}')`)), /row-level security/);
+    assert.equal((await as(db, U.w1, () => db.query(`select id from public.shift_templates`))).rows.length, 0);
+    await rpc(U.office, 'use_shift_template', [t.id]);
+    await rpc(U.office, 'use_shift_template', [t.id]);
+    await rejects(rpc(U.w1, 'use_shift_template', [t.id]), /forbidden/);
+    assert.equal((await one(`select use_count from public.shift_templates where id = $1`, [t.id])).use_count, 2);
+    assert.equal((await one(`select count(*)::int n from public.activity_log where entity = 'shift_template' and entity_id = $1`, [t.id])).n, 1, 'using a template is not an edit');
+  });
+
+  test('a block can start the next day: evening, sleepover and the morning after in one go', async () => {
+    const ids = await mk2({ client_ids: [CL[2]], worker_ids: [CG.w2], date: '2037-05-04', blocks: [
+      { start_time: '17:00', end_time: '22:00' },
+      { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      { start_time: '06:00', end_time: '09:00', next_day: true },
+    ] });
+    const rows = await q(`select ${local('start_time')} st, ${local('end_time')} en, is_sleepover from public.shifts where id = any ($1) order by start_time`, [ids]);
+    assert.deepEqual(rows.map((r) => [r.st, r.en, r.is_sleepover]), [
+      ['2037-05-04 17:00', '2037-05-04 22:00', false],
+      ['2037-05-04 22:00', '2037-05-05 06:00', true],
+      ['2037-05-05 06:00', '2037-05-05 09:00', false],
+    ]);
+  });
+
+  test('auto clock-over: off by default; hands over through the sleepover; the final morning stays manual', async () => {
+    const T = (await one('select now()::text t')).t;
+    const ids = await mk2({ client_ids: [CL[2]], worker_ids: [CG.w2], date: '2037-06-01', blocks: [
+      { start_time: '17:00', end_time: '22:00' },
+      { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      { start_time: '06:00', end_time: '09:00', next_day: true },
+    ] });
+    const [a, b, c] = (await q(`select id from public.shifts where id = any ($1) order by start_time`, [ids])).map((r) => r.id);
+    // move the chain so it is happening now: evening and sleepover have finished, the morning is under way
+    await db.query(`update public.shifts set start_time = $2::timestamptz - interval '10 hours', end_time = $2::timestamptz - interval '5 hours' where id = $1`, [a, T]);
+    await db.query(`update public.shifts set start_time = $2::timestamptz - interval '5 hours', end_time = $2::timestamptz - interval '1 hour' where id = $1`, [b, T]);
+    await db.query(`update public.shifts set start_time = $2::timestamptz - interval '1 hour', end_time = $2::timestamptz + interval '2 hours' where id = $1`, [c, T]);
+    await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz - interval '10 hours' where shift_id = $1`, [a, T]);
+
+    assert.equal((await rpc(U.office, 'run_shift_clock')).changeovers, 0);
+    assert.equal((await one(`select clock_out_time from public.shift_workers where shift_id = $1`, [a])).clock_out_time, null, 'nothing happens while the setting is off');
+
+    await db.query(`update public.organisation set auto_clock_sleepover = true`);
+    try {
+      const res = await rpc(U.w1, 'run_shift_clock');
+      assert.equal(res.changeovers, 2);
+      const w = await q(`select s.id, w.clock_in_time = s.start_time ins, w.clock_out_time = s.end_time outs, w.clock_out_time is null open,
+                                w.auto_clock_in ai, w.auto_clock_out ao, s.status
+                           from public.shift_workers w join public.shifts s on s.id = w.shift_id where s.id = any ($1) order by s.start_time`, [[a, b, c]]);
+      assert.deepEqual(w.map((x) => [x.ai, x.ao, x.open, x.status]), [
+        [false, true, false, 'Completed'],
+        [true, true, false, 'Completed'],
+        [true, false, true, 'In Progress'],
+      ]);
+      assert.equal(w[0].outs && w[1].ins && w[1].outs && w[2].ins, true, 'changeovers use the rostered times');
+      assert.equal((await one(`select current_shift_id from public.caregivers where id = $1`, [CG.w2])).current_shift_id, c);
+      assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = any ($1) and action like 'auto_clock_%'`, [[a, b, c]])).n, 4);
+      // the morning shift is never closed automatically, even long after it ends
+      await db.query(`update public.shifts set end_time = $2::timestamptz - interval '30 minutes' where id = $1`, [c, T]);
+      await rpc(U.office, 'run_shift_clock');
+      assert.equal((await one(`select clock_out_time from public.shift_workers where shift_id = $1`, [c])).clock_out_time, null);
+
+      // two shifts: the sleepover is finished at its rostered end if the worker forgets, and they are told
+      const ids2 = await mk2({ client_ids: [CL[1]], worker_ids: [CG.w3], date: '2037-06-03', blocks: [
+        { start_time: '17:00', end_time: '22:00' },
+        { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      ] });
+      const [d, e] = (await q(`select id from public.shifts where id = any ($1) order by start_time`, [ids2])).map((r) => r.id);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '14 hours', end_time = $2::timestamptz - interval '9 hours' where id = $1`, [d, T]);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '9 hours', end_time = $2::timestamptz - interval '20 minutes' where id = $1`, [e, T]);
+      await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz - interval '14 hours' where shift_id = $1`, [d, T]);
+      await db.query(`delete from public.notifications where user_id = $1`, [U.w3]);
+      await rpc(U.office, 'run_shift_clock');
+      const fin = await one(`select w.auto_clock_out, w.clock_out_time = s.end_time at_end, s.status from public.shift_workers w join public.shifts s on s.id = w.shift_id where s.id = $1`, [e]);
+      assert.deepEqual({ ...fin }, { auto_clock_out: true, at_end: true, status: 'Completed' });
+      assert.equal((await one(`select title from public.notifications where user_id = $1 order by timestamp desc limit 1`, [U.w3])).title, 'Your sleepover has ended');
+
+      // a worker who clocked out themselves is left alone
+      const ids3 = await mk2({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2037-06-05', blocks: [
+        { start_time: '17:00', end_time: '22:00' }, { start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' },
+      ] });
+      const [f, g] = (await q(`select id from public.shifts where id = any ($1) order by start_time`, [ids3])).map((r) => r.id);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '8 hours', end_time = $2::timestamptz - interval '3 hours' where id = $1`, [f, T]);
+      await db.query(`update public.shifts set start_time = $2::timestamptz - interval '3 hours', end_time = $2::timestamptz + interval '5 hours' where id = $1`, [g, T]);
+      await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz - interval '8 hours', clock_out_time = $2::timestamptz - interval '3 hours 10 minutes' where shift_id = $1`, [f, T]);
+      await rpc(U.office, 'run_shift_clock');
+      assert.equal((await one(`select clock_in_time from public.shift_workers where shift_id = $1`, [g])).clock_in_time, null);
+    } finally {
+      await db.query(`update public.organisation set auto_clock_sleepover = false`);
+    }
+  });
+});
+
+describe('overlaps, office shifts, costing, bulk edit, awake time, rotations', () => {
+  const ids = async (p) => (await rpc(U.office, 'create_shifts', [{ support_family: 'community', ...p }])).shift_ids;
+  const workersOf = async (shiftIds) => (await q(`select s.date::text d, coalesce(string_agg(c.name, ',' order by c.name), '') w
+      from public.shifts s left join public.shift_workers sw on sw.shift_id = s.id left join public.caregivers c on c.id = sw.caregiver_id
+     where s.id = any ($1) group by s.id, s.date order by s.date`, [shiftIds])).map((r) => r.w);
+
+  test('double booking is blocked by default, allowed by the setting, and always listed', async () => {
+    const [a] = await ids({ client_ids: [CL[0]], worker_ids: [CG.w1], date: '2038-03-01', blocks: [{ start_time: '09:00', end_time: '11:00' }] });
+    await rejects(ids({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2038-03-01', blocks: [{ start_time: '10:00', end_time: '12:00' }] }), /worker_clash/);
+    await db.query(`update public.organisation set allow_staff_overlap = true`);
+    try {
+      const [b] = await ids({ client_ids: [CL[1]], worker_ids: [CG.w1], date: '2038-03-01', blocks: [{ start_time: '10:00', end_time: '12:00' }] });
+      const list = await as(db, U.office, async () => (await db.query(`select * from public.shift_overlaps('2038-03-01', '2038-03-01')`)).rows);
+      assert.deepEqual(list.map((r) => [r.shift_id === a ? 'a' : 'b', r.other_id === a ? 'a' : 'b', r.other_label]).sort(),
+        [['a', 'b', 'Dev Client'], ['b', 'a', 'Cara Client']]);
+      await rejects(as(db, U.w1, () => db.query(`select * from public.shift_overlaps('2038-03-01', '2038-03-01')`)), /forbidden/);
+      // suggestions still skip someone who is already booked
+      const sugg = await as(db, U.office, async () => (await db.query(`select caregiver_id from public.suggest_staff_for($1::timestamptz, $2::timestamptz)`,
+        ['2038-03-01T10:30:00+11:00', '2038-03-01T11:30:00+11:00'])).rows.map((r) => r.caregiver_id));
+      assert.equal(sugg.includes(CG.w1), false);
+    } finally {
+      await db.query(`update public.organisation set allow_staff_overlap = false`);
+    }
+  });
+
+  test('office shifts: no client, never billed, never overlap client work, clock themselves', async () => {
+    const [o] = await ids({ kind: 'office', support_family: null, worker_ids: [CG.w2], date: '2038-03-08', blocks: [{ start_time: '13:00', end_time: '15:00' }], notes: 'Training' });
+    const row = await one(`select kind, client_id, billing, (select count(*)::int from public.shift_clients where shift_id = $1) c,
+      (select count(*)::int from public.shift_segments where shift_id = $1) g from public.shifts where id = $1`, [o]);
+    assert.deepEqual({ ...row }, { kind: 'office', client_id: null, billing: 'standard', c: 0, g: 0 });
+    await rejects(ids({ kind: 'office', client_ids: [CL[0]], worker_ids: [CG.w2], date: '2038-03-08', blocks: [{ start_time: '16:00', end_time: '17:00' }] }), /office shifts have no client/);
+    await rejects(ids({ kind: 'office', worker_ids: [], date: '2038-03-08', blocks: [{ start_time: '16:00', end_time: '17:00' }] }), /choose who works/);
+    await rejects(rpc(U.office, 'add_shift_client', [o, CL[0], 'this']), /office shifts have no client/);
+    await rejects(db.query(`update public.shifts set kind = 'client', client_id = $2 where id = $1`, [o, CL[0]]), /can't switch/);
+    // office work can't overlap published client work, even with double booking allowed
+    await db.query(`update public.organisation set allow_staff_overlap = true`);
+    try {
+      await rejects(ids({ client_ids: [CL[0]], worker_ids: [CG.w2], date: '2038-03-08', blocks: [{ start_time: '14:00', end_time: '16:00' }] }), /office_clash/);
+    } finally {
+      await db.query(`update public.organisation set allow_staff_overlap = false`);
+    }
+    // staff can't clock it by hand; the clock stamps the rostered times
+    await rejects(rpc(U.w2, 'start_shift', [o, SYD.lat, SYD.lng]), /office_shift/);
+    await db.query(`update public.shifts set start_time = now() - interval '30 days 3 hours', end_time = now() - interval '30 days 1 hour' where id = $1`, [o]);
+    assert.ok((await rpc(U.office, 'run_shift_clock')).office >= 1);
+    const w = await one(`select w.clock_in_time = s.start_time ins, w.clock_out_time = s.end_time outs, w.auto_clock_in ai, w.auto_clock_out ao,
+      w.hours_worked::float h, s.status from public.shift_workers w join public.shifts s on s.id = w.shift_id where s.id = $1`, [o]);
+    assert.deepEqual({ ...w }, { ins: true, outs: true, ai: true, ao: true, h: 2, status: 'Completed' });
+    // moving it moves the automatic times too
+    await db.query(`update public.shifts set end_time = now() - interval '30 days 30 minutes' where id = $1`, [o]);
+    assert.equal((await one(`select hours_worked::float h from public.shift_workers where shift_id = $1`, [o])).h, 2.5);
+  });
+
+  test('costing: live margin per shift, overtime estimate, and dollars only for those allowed', async () => {
+    const day = '2038-04-05';
+    const [a] = await ids({ client_ids: [CL[0]], worker_ids: [CG.w3], date: day, blocks: [{ start_time: '09:00', end_time: '15:00', item_number: 'WD11' }] });
+    const [b] = await ids({ client_ids: [CL[1]], worker_ids: [CG.w3], date: day, blocks: [{ start_time: '15:00', end_time: '21:00' }] });
+    const [open] = await ids({ client_ids: [CL[2]], worker_ids: [], required_workers: 1, date: day, blocks: [{ start_time: '09:00', end_time: '10:00', item_number: 'WD11' }] });
+    const full = await rpc(U.admin, 'roster_costing', [day, day]);
+    assert.equal(full.access, 'full');
+    const byId = Object.fromEntries(full.shifts.map((s) => [s.id, s]));
+    assert.deepEqual([byId[a].revenue, byId[a].cost, byId[a].margin, byId[a].margin_pct, byId[a].state], [360, 268.8, 91.2, 25.3, 'profitable']);
+    assert.deepEqual([byId[b].workers[0].ot15_hours, byId[b].workers[0].ot2_hours, byId[b].overtime], [2, 0, true], 'hours past 10 in a day are overtime');
+    assert.deepEqual([byId[open].state, byId[open].reason], ['not_costed', 'No staff selected']);
+    // office users see the profit colour only, staff see nothing
+    const ind = await rpc(U.office, 'roster_costing', [day, day]);
+    assert.equal(ind.access, 'indicator');
+    assert.deepEqual(Object.keys(ind.shifts.find((s) => s.id === a)).sort(), ['id', 'overtime', 'reason', 'state']);
+    await rejects(rpc(U.w1, 'roster_costing', [day, day]), /forbidden/);
+    // thresholds come from settings
+    await db.query(`update public.organisation set low_margin_pct = 30`);
+    try {
+      assert.equal((await rpc(U.admin, 'roster_costing', [day, day, [a]])).shifts[0].state, 'low');
+    } finally {
+      await db.query(`update public.organisation set low_margin_pct = 15`);
+    }
+    const one1 = (await rpc(U.admin, 'roster_costing', [day, day, [a]])).shifts[0];
+    assert.equal(one1.lines.length, 1, 'one shift asked for: its priced lines come back');
+  });
+
+  test('bulk edit: preview changes nothing, blocked shifts are skipped with a reason, conflicts need a yes', async () => {
+    const list = [];
+    for (const d of ['2038-05-03', '2038-05-04', '2038-05-05']) list.push(...await ids({ client_ids: [CL[0]], worker_ids: [CG.w1], date: d, blocks: [{ start_time: '09:00', end_time: '11:00' }] }));
+    await db.query(`update public.shifts set approved_at = now(), approval_status = 'approved' where id = $1`, [list[2]]);
+    const changes = { staff: { mode: 'replace', ids: [CG.w2] }, time: { start: '10:00', end: '12:00' } };
+    const pre = await rpc(U.office, 'bulk_edit_shifts', [list, changes, false]);
+    assert.deepEqual([pre.ok, pre.skipped, pre.clients], [2, 1, 1]);
+    assert.equal(pre.rows.find((r) => r.id === list[2]).blocked, 'Approved: remove the approval first');
+    assert.deepEqual(await workersOf(list), ['Wendy One', 'Wendy One', 'Wendy One'], 'a preview changes nothing');
+    const done = await rpc(U.office, 'bulk_edit_shifts', [list, changes, true, false, true]);
+    assert.equal(done.ok, 2);
+    assert.deepEqual(await workersOf(list), ['Walt Two', 'Walt Two', 'Wendy One']);
+    assert.equal((await one(`select ${local('start_time', 'HH24:MI')} t from public.shifts where id = $1`, [list[0]])).t, '10:00');
+    assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = any ($1) and action = 'bulk_edited'`, [list])).n, 2);
+    assert.ok((await one(`select count(*)::int n from public.notifications where user_id = $1 and title = 'Your roster changed'`, [U.w2])).n >= 1);
+
+    // a double booking needs an explicit yes, and then the shift is marked as allowed to overlap
+    await ids({ client_ids: [CL[1]], worker_ids: [CG.w3], date: '2038-05-03', blocks: [{ start_time: '11:00', end_time: '13:00' }] });
+    const swap = { staff: { mode: 'add', ids: [CG.w3] } };
+    const p2 = await rpc(U.office, 'bulk_edit_shifts', [[list[0]], swap, false]);
+    assert.match(p2.rows[0].error, /Double booking/);
+    assert.equal(p2.rows[0].conflicts[0].kind, 'overlap');
+    const d2 = await rpc(U.office, 'bulk_edit_shifts', [[list[0]], swap, true, true]);
+    assert.equal(d2.ok, 1);
+    assert.equal((await one(`select allow_overlap from public.shifts where id = $1`, [list[0]])).allow_overlap, true);
+    await rejects(rpc(U.w1, 'bulk_edit_shifts', [[list[0]], swap, false]), /forbidden|office/);
+  });
+
+  test('awake time on a sleepover: staff log it, the office approves, it is paid and can be billed', async () => {
+    const [s] = await ids({ client_ids: [CL[2]], worker_ids: [CG.w2], date: '2038-06-07', blocks: [{ start_time: '22:00', end_time: '06:00', is_sleepover: true, item_number: 'SLP1' }] });
+    const at = (t) => `2038-06-08T${t}:00+10:00`;
+    const id = await rpc(U.w2, 'log_awake', [s, at('02:00'), at('03:30'), 'Client unsettled']);
+    await rejects(rpc(U.w1, 'log_awake', [s, at('04:00'), at('04:30'), null]), /not_assigned/);
+    await rejects(rpc(U.w2, 'log_awake', [s, at('03:00'), at('04:00'), null]), /overlaps/);
+    await rejects(rpc(U.w2, 'log_awake', [s, at('06:30'), at('07:00'), null]), /within the sleepover/);
+    assert.equal((await one(`select status from public.shift_awake where id = $1`, [id])).status, 'pending');
+    assert.equal(Number(await rpc(U.office, 'compute_worker_pay', [s, CG.w2, 8])), 150, 'pending time is not paid');
+    await rpc(U.office, 'decide_awake', [id, true, null, 'WN11']);
+    assert.equal(Number(await rpc(U.office, 'compute_worker_pay', [s, CG.w2, 8])), 150 + 1.5 * 46, 'paid at the night rate on top of the sleepover');
+    const ch = await one(`select quantity::float q, description from public.shift_charges where shift_id = $1`, [s]);
+    assert.deepEqual({ ...ch }, { q: 1.5, description: 'Awake support 02:00-03:30' });
+    const id2 = await rpc(U.w2, 'log_awake', [s, at('04:00'), at('04:15'), null]);
+    await rpc(U.w2, 'remove_awake', [id2]);
+    await rejects(rpc(U.w2, 'remove_awake', [id]), /forbidden/);
+    const seen = await as(db, U.w3, async () => (await db.query(`select * from public.shift_awake where shift_id = $1`, [s])).rows);
+    assert.equal(seen.length, 0, 'other staff cannot see it');
+  });
+
+  test('rotation: a repeating shift alternates staff week by week, a turn can be left unassigned', async () => {
+    const two = await ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2]], date: '2038-07-05',
+      repeat: { freq: 'weekly', interval: 1, weekdays: [1], until: '2038-07-26' }, blocks: [{ start_time: '09:00', end_time: '10:00' }] });
+    assert.deepEqual(await workersOf(two), ['Wendy One', 'Walt Two', 'Wendy One', 'Walt Two']);
+    const three = await ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2], []], date: '2038-08-02',
+      repeat: { freq: 'weekly', interval: 1, weekdays: [1, 3], until: '2038-08-18' }, blocks: [{ start_time: '09:00', end_time: '10:00' }] });
+    assert.deepEqual(await workersOf(three), ['Wendy One', 'Wendy One', 'Walt Two', 'Walt Two', '', '']);
+    await rejects(ids({ client_ids: [CL[3]], rotation: [[CG.w1], [CG.w2]], date: '2038-09-06', blocks: [{ start_time: '09:00', end_time: '10:00' }] }), /needs a repeating shift/);
+  });
+});
+
+describe('NDIS bulk claims and the Xero connection', () => {
+  const day = '2039-02-07'; // a Monday
+  let line, inv;
+
+  before(async () => {
+    const r = await create({ client_ids: [CL[3]], worker_ids: [CG.w1], date: day, support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00', item_number: 'WD11' }] });
+    await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz, clock_out_time = $3::timestamptz where shift_id = $1`,
+      [r.shift_ids[0], `${day} 09:00+11`, `${day} 11:00+11`]);
+    await rpc(U.office, 'approve_shift', [r.shift_ids[0]]);
+    [inv] = await rpc(U.office, 'generate_invoices', [day, day, [CL[3]]]);
+    await rpc(U.office, 'set_invoice_status', [inv, 'approved']);
+    line = (await one(`select id from public.invoice_lines where invoice_id = $1`, [inv])).id;
+  });
+
+  test('only NDIA-managed plans are claimable, and problems are named before anything is sent', async () => {
+    const claimable = () => as(db, U.office, async () => (await db.query(`select * from public.ndis_claimable($1, $1)`, [day])).rows);
+    assert.equal((await claimable()).length, 0, 'no plan: nothing to claim from the NDIA');
+    await db.query(`insert into public.participant_plans (client_id, management_type, start_date, end_date, status) values ($1, 'self_managed', '2039-01-01', '2039-12-31', 'active')`, [CL[3]]);
+    assert.equal((await claimable()).length, 0, 'self-managed: the participant pays, not the NDIA');
+    await db.query(`update public.participant_plans set management_type = 'ndia' where client_id = $1`, [CL[3]]);
+    let [c] = await claimable();
+    assert.equal(c.problem, 'Add your NDIS registration number in Settings, Invoicing');
+    await rejects(db.query(`update public.organisation set ndis_registration_number = 'abc'`), /ndis_registration_check/);
+    await db.query(`update public.organisation set ndis_registration_number = '4050012345'`);
+    [c] = await claimable();
+    assert.equal(c.problem, 'No NDIS number for this participant');
+    await rejects(rpc(U.office, 'create_ndis_claim', [day, day, [line]]), /No NDIS number/);
+    await db.query(`update public.participant_plans set ndis_number = '430000001' where client_id = $1`, [CL[3]]);
+    [c] = await claimable();
+    assert.deepEqual([c.problem, c.support_number, Number(c.quantity), Number(c.unit_price), c.gst_code, c.claim_type, c.delivered.toISOString?.().slice(0, 10) ?? c.delivered],
+      [null, 'WD11', 2, 60, 'P2', '', day]);
+    await rejects(rpc(U.w1, 'ndis_claimable', [day, day]), /forbidden/);
+  });
+
+  test('a claim file is a snapshot; each line is claimed once; rejected lines can be claimed again', async () => {
+    const b = await rpc(U.office, 'create_ndis_claim', [day, day, [line]]);
+    const batch = await one(`select * from public.ndis_claim_batches where id = $1`, [b]);
+    assert.ok(batch.filename.length <= 20 && /^CH\d{12}[a-z]?\.csv$/.test(batch.filename), batch.filename);
+    assert.deepEqual([batch.line_count, Number(batch.total)], [1, 120]);
+    const l = await one(`select * from public.ndis_claim_lines where batch_id = $1`, [b]);
+    assert.deepEqual([l.registration_number, l.ndis_number, l.claim_reference.startsWith('INV-'), l.status], ['4050012345', '430000001', true, 'submitted']);
+    await rejects(rpc(U.office, 'create_ndis_claim', [day, day, [line]]), /already claimed/);
+    await rejects(as(db, U.office, () => db.query(`update public.ndis_claim_lines set status = 'paid'`)), /permission denied/);
+    // rejected, fixed, claimed again under a new reference
+    await rejects(rpc(U.office, 'set_ndis_claim_status', [[l.id], 'rejected', '']), /reason/);
+    await rpc(U.office, 'set_ndis_claim_status', [[l.id], 'rejected', 'Plan not found on that date']);
+    const b2 = await rpc(U.office, 'create_ndis_claim', [day, day, [line]]);
+    const l2 = await one(`select * from public.ndis_claim_lines where batch_id = $1`, [b2]);
+    assert.ok(l2.claim_reference.endsWith('R'));
+    assert.notEqual((await one(`select filename from public.ndis_claim_batches where id = $1`, [b2])).filename, batch.filename);
+    await rejects(rpc(U.office, 'set_ndis_claim_status', [[l.id], 'submitted']), /claimed again/);
+    // paid in full: the invoice is paid
+    await rpc(U.office, 'set_ndis_claim_status', [[l2.id], 'paid']);
+    assert.equal((await one(`select status from public.invoices where id = $1`, [inv])).status, 'paid');
+  });
+
+  test('Xero: tokens are server-only, the office sees status, invoices in Xero are voided there', async () => {
+    await rejects(as(db, U.admin, () => db.query(`select * from public.xero_connection`)), /permission denied/);
+    const st = await rpc(U.office, 'xero_status');
+    assert.equal(st.connected, false);
+    await rejects(rpc(U.w1, 'xero_status'), /forbidden/);
+    await rejects(rpc(U.admin, 'xero_record', [[{ id: inv }]]), /permission denied/);
+    // an approved invoice that was sent to Xero
+    const [inv2] = await q(`insert into public.invoices (number, client_id, period_start, period_end, due_date, status, xero_invoice_id)
+      values ('INV-X1', $1, $2, $2, $2, 'approved', 'xero-abc') returning id`, [CL[3], day]);
+    await rejects(rpc(U.office, 'void_invoice', [inv2.id, 'mistake']), /Void it in Xero/);
+    await db.exec('set role service_role');
+    try {
+      await db.query(`select public.xero_record($1::jsonb)`, [JSON.stringify([{ id: inv2.id, status: 'void' }])]);
+    } finally { await db.exec('reset role'); }
+    const after = await one(`select status, void_reason, xero_synced_at is not null synced from public.invoices where id = $1`, [inv2.id]);
+    assert.deepEqual({ ...after }, { status: 'void', void_reason: 'Voided in Xero', synced: true });
+  });
+});
+
+describe('Xero payroll, links, account codes and auto-approval', () => {
+  test('a timesheet breaks into units per day per pay category, by the same rules as pay', async () => {
+    await db.query(`select public.ensure_pay_periods('2039-02-20'::date, '2039-04-10'::date)`);
+    const pp = await one(`select id, period_start::text, period_end::text from public.pay_periods where date '2039-03-07' between period_start and period_end`);
+    await rpc(U.office, 'ensure_timesheets', [pp.id]);
+    const ts = (await one(`select id from public.timesheets where pay_period_id = $1 and caregiver_id = $2`, [pp.id, CG.w2])).id;
+    const mk = async (date, from, to) => (await create({ client_ids: [CL[1]], worker_ids: [CG.w2], date, support_family: 'community', blocks: [{ start_time: from, end_time: to }] })).shift_ids[0];
+    const a = await mk('2039-03-07', '17:00', '21:00'); // weekday: 3 h day + 1 h evening
+    const b = await mk('2039-03-08', '09:00', '11:00'); // tagged overtime: all overtime
+    const c = await mk('2039-03-09', '09:00', '10:00'); // not approved: left out
+    for (const [s, d, f, t] of [[a, '2039-03-07', '17:00', '21:00'], [b, '2039-03-08', '09:00', '11:00'], [c, '2039-03-09', '09:00', '10:00']]) {
+      await db.query(`update public.shift_workers set clock_in_time = $2::timestamptz, clock_out_time = $3::timestamptz where shift_id = $1`, [s, `${d} ${f}+11`, `${d} ${t}+11`]);
+    }
+    await db.query(`update public.shift_workers set overtime = true where shift_id = $1`, [b]);
+    await rpc(U.office, 'approve_shift', [a]);
+    await rpc(U.office, 'approve_shift', [b]);
+    const units = await as(db, U.office, async () => (await db.query(`select work_date::text d, category, units::float u from public.timesheet_pay_units($1)`, [ts])).rows);
+    assert.deepEqual(units.map((r) => [r.d, r.category, r.u]), [
+      ['2039-03-07', 'weekday_day', 3], ['2039-03-07', 'weekday_evening', 1], ['2039-03-08', 'overtime', 2],
+    ]);
+    await rejects(rpc(U.w2, 'timesheet_pay_units', [ts]), /forbidden/);
+  });
+
+  test('settings and links: admin only, validated, never two records on one Xero id', async () => {
+    await rejects(rpc(U.office, 'save_xero_settings', [{ payroll_enabled: true }]), /forbidden/);
+    await rejects(rpc(U.admin, 'save_xero_settings', [{ earnings_map: { nonsense: 'x' } }]), /unknown pay category/);
+    await rejects(rpc(U.admin, 'save_xero_settings', [{ leave_sync: true }]), /map at least one leave type/);
+    const rate = '11111111-1111-1111-1111-111111111111';
+    await rpc(U.admin, 'save_xero_settings', [{ payroll_enabled: true, earnings_map: { weekday_day: rate }, leave_map: { 'Annual leave': rate }, leave_sync: true }]);
+    const st = await one(`select payroll_enabled, leave_sync, earnings_map->>'weekday_day' r from public.xero_settings`);
+    assert.deepEqual({ ...st }, { payroll_enabled: true, leave_sync: true, r: rate });
+    const emp = '22222222-2222-2222-2222-222222222222';
+    await rejects(rpc(U.admin, 'xero_link', ['employee', CG.w1, 'not-an-id']), /not a Xero id/);
+    await rpc(U.admin, 'xero_link', ['employee', CG.w1, emp]);
+    await rejects(rpc(U.admin, 'xero_link', ['employee', CG.w2, emp]), /already linked to Wendy One/);
+    await rejects(rpc(U.office, 'xero_link', ['contact', CL[0], emp]), /forbidden/);
+    await rpc(U.admin, 'xero_link', ['employee', CG.w1, null]);
+    const log = await q(`select action, label from public.xero_sync_log where kind = 'employee' order by created_at`);
+    assert.deepEqual(log.map((r) => r.action), ['linked', 'unlinked']);
+    await rejects(rpc(U.admin, 'xero_record_timesheet', [CG.w1, 'x', {}]), /permission denied/);
+    await rpc(U.admin, 'save_xero_settings', [{ leave_sync: false, payroll_enabled: false }]);
+  });
+
+  test('account code per support category, falling back to the organisation default', async () => {
+    await rejects(db.query(`update public.support_families set xero_account_code = 'bad code!' where family_key = 'sil'`), /xero_account_check/);
+    await db.query(`update public.support_families set xero_account_code = '210' where family_key = 'community'`);
+    const codes = await q(`select distinct account_code from public.xero_invoice_export where inventory_item_code = 'WD11'`);
+    assert.deepEqual(codes.map((r) => r.account_code), ['210']);
+    await db.query(`update public.support_families set xero_account_code = null where family_key = 'community'`);
+  });
+
+  test('auto-approval: clocked within the threshold is approved at rostered hours; outside it waits', async () => {
+    const mk = async (from) => {
+      const id = (await create({ client_ids: [CL[2]], worker_ids: [CG.w3], date: '2039-05-02', support_family: 'community', blocks: [{ start_time: '09:00', end_time: '11:00' }] })).shift_ids[0];
+      await db.query(`update public.shifts set start_time = now() - interval '3 days' + $2::interval, end_time = now() - interval '3 days' + $2::interval + interval '2 hours' where id = $1`, [id, from]);
+      return id;
+    };
+    const near = await mk('0 hours'), far = await mk('5 hours');
+    await db.query(`update public.shift_workers w set clock_in_time = s.start_time + interval '3 minutes', clock_out_time = s.end_time + interval '4 minutes'
+      from public.shifts s where s.id = w.shift_id and s.id = $1`, [near]);
+    await db.query(`update public.shift_workers w set clock_in_time = s.start_time + interval '20 minutes', clock_out_time = s.end_time
+      from public.shifts s where s.id = w.shift_id and s.id = $1`, [far]);
+    await db.query(`update public.shifts set status = 'Completed' where id = any($1)`, [[near, far]]);
+    assert.equal((await rpc(U.office, 'run_shift_clock')).approved, 0, 'off by default');
+    await db.query(`update public.settings_payroll set auto_approve_minutes = 5`);
+    try {
+      assert.ok((await rpc(U.office, 'run_shift_clock')).approved >= 1);
+      const n = await one(`select s.approved_at is not null ok, w.approved_hours::float h from public.shifts s join public.shift_workers w on w.shift_id = s.id where s.id = $1`, [near]);
+      assert.deepEqual({ ...n }, { ok: true, h: 2 });
+      assert.equal((await one(`select approved_at from public.shifts where id = $1`, [far])).approved_at, null);
+      assert.equal((await one(`select count(*)::int n from public.activity_log where shift_id = $1 and action = 'auto_approved'`, [near])).n, 1);
+    } finally {
+      await db.query(`update public.settings_payroll set auto_approve_minutes = 0`);
+    }
+  });
+});

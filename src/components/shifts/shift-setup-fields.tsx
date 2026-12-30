@@ -146,7 +146,7 @@ export function ShiftSetupFields({
           </div>
         </div>
       </div>
-      {Number(value.bonus) > 0 && <p className="-mt-2 text-xs text-muted-foreground">Staff see the bonus on the shift and on open shifts in the app.</p>}
+      {Number(value.bonus) > 0 && <p className="-mt-2 text-xs text-muted-foreground">Paid to each person on the shift, on top of their hours, once it's approved. Staff see it on the shift and on open shifts in the app.</p>}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">

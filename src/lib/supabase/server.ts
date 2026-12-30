@@ -61,7 +61,7 @@ function bearerToken(header: string): string {
 
 export type RequestContext = {
   user: { id: string; email?: string };
-  role: 'admin' | 'manager' | 'office' | 'caregiver';
+  role: 'admin' | 'manager' | 'office' | 'caregiver' | 'kiosk';
   /** Client acting as the caller: row level security applies to everything it does. */
   db: SupabaseClient;
 };

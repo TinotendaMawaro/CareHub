@@ -56,6 +56,8 @@ export type Caregiver = {
   profilePictureUrl?: string;
   fcmToken?: string;
   contractStatus: 'Active' | 'Terminated' | 'Suspended';
+  /** Suggestions leave this person out once a shift would take them past it. */
+  maxWeeklyHours?: number | null;
   currentShiftId?: string;
   evvCompliance: 'On Location' | 'Off Location' | 'Unknown';
   clientsWorkedWith: string[]; // client IDs
@@ -65,7 +67,10 @@ export type Caregiver = {
 export type Shift = {
   id: string;
   shiftId: string; // auto-generated
+  /** Empty for office shifts, which have no client. */
   clientId: string;
+  /** client: care for a client. office: internal work (training, admin), never billed, clocked automatically. */
+  kind?: 'client' | 'office';
   caregiverId: string | null;
   serviceType: 'aged_care' | 'ndis' | 'intercompany' | 'other';
   date: string;
@@ -112,9 +117,26 @@ export type Shift = {
   dropoffAddress?: string;
   cancelledBy?: 'client' | 'provider';
   cancelNdisReason?: 'health' | 'family' | 'transport' | 'other';
+  /** False while the shift is a draft that only the office can see. */
+  published?: boolean;
+  /** Staff may hand this shift back in the app (when the organisation allows hand-backs). */
+  allowHandback?: boolean;
+  /** standard: worked and billed. cover: worked, never billed (shared-living care). billing: billed, nobody works it. */
+  billing?: ShiftBilling;
 };
 
-export type ShiftType = { id: string; name: string; colour: string; isDefault: boolean; sort: number };
+export type ShiftBilling = 'standard' | 'cover' | 'billing';
+
+export type ShiftType = {
+  id: string; name: string; colour: string; isDefault: boolean; sort: number;
+  /** For payroll or accounting exports. */
+  externalId?: string | null;
+  /** Shifts of this type are sleepovers (priced as one). */
+  sleepover?: boolean;
+  /** Built in: can be renamed and recoloured, never archived. */
+  isSystem?: boolean;
+  active?: boolean;
+};
 
 export type IncidentReport = {
   id: string;
@@ -411,6 +433,20 @@ export type PayrollSettings = {
   varianceFlagMinutes: number;
   ordinaryHoursFlag: number;
   cancellationBillablePercent: number;
+  /** Extra paid on hours tagged as overtime, e.g. 50 = time and a half. */
+  overtimePercent: number;
+  overtimeCode?: string | null;
+  /** Paid back per km for trips in a person's own car. */
+  kmRate: number;
+  /** Superannuation added to wages in shift costing. */
+  superPercent: number;
+  /** Overtime estimate on costings: hours past these in a day or week; the first otFirstHours at 1.5x, then 2x. */
+  estimateOvertime: boolean;
+  dailyOtHours: number;
+  weeklyOtHours: number;
+  otFirstHours: number;
+  /** Approve a shift automatically when everyone clocked in and out within this many minutes of the roster (0 = off). */
+  autoApproveMinutes: number;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -460,6 +496,9 @@ export type TimesheetTotal = {
   grossPaySegments: number;
   adjustments: number;
   totalGross: number;
+  /** Own-car travel on approved shifts, paid back with the timesheet (included in totalGross). */
+  travelKm: number;
+  travelPay: number;
 };
 
 export type SupportCategory = {
@@ -546,6 +585,8 @@ export type Organisation = {
   bankDetails?: string;
   xeroAccountCode: string;
   xeroTaxType: string;
+  /** NDIS provider registration number (the portal's Organisation ID), for bulk claims. */
+  ndisRegistrationNumber?: string;
   defaultGeofenceRequired: boolean;
   defaultGeofenceRadiusM: number;
   enforceGeofenceOnEnd: boolean;
@@ -559,7 +600,50 @@ export type Organisation = {
   matchEditors: "admin" | "office";
   /** Staff read the need-to-know information before each shift starts. */
   clockInNeedToKnow: boolean;
+  /** Staff can ask to change their own shifts from the app. */
+  staffShiftEdits: boolean;
+  /** Staff can ask for new shifts from the app. */
+  staffShiftCreate: boolean;
+  /** review: requests wait in the inbox; auto: they go straight on the schedule. */
+  staffRequestMode: "review" | "auto";
+  /** Staff can pick which service (support family) a requested shift is billed under. */
+  staffChooseService: boolean;
+  /** Check the client's remaining plan budget when staff request or start shifts. */
+  fundingCheck: "off" | "warn" | "block";
+  /** How many days back staff can send hours they already worked (0 = not allowed). */
+  staffPastDays: number;
+  /** Which notices are emailed as well as shown in the app. */
+  emailNotices: EmailNotice[];
+  /** Categories the office picks from on each client and staff member. */
+  clientTypes: string[];
+  jobTitles: string[];
+  /** The first person to say yes to an advertised shift is put on it straight away. */
+  advertAutoAssign: boolean;
+  /** New shifts start as drafts only the office can see, until they are published. Changed with set_draft_rostering. */
+  draftRostering: boolean;
+  /** Staff can hand back a shift in the app, up to handbackHours before it starts. */
+  handbackEnabled: boolean;
+  handbackHours: number;
+  /** A handed-back shift goes straight onto the job board (open to everyone). */
+  handbackToBoard: boolean;
+  /** Staff must enter odometer readings for every trip. */
+  tripOdometerRequired: boolean;
+  /** Clock staff over between connected sleepover shifts at the rostered changeover. */
+  autoClockSleepover: boolean;
+  /** Staff can be double-booked on purpose; overlaps are still marked everywhere. */
+  allowStaffOverlap: boolean;
+  /** Office shifts (no client) can be created. */
+  officeShifts: boolean;
+  /** Margin % below which a shift is low margin, and below which it is loss-making. */
+  lowMarginPct: number;
+  lossMarginPct: number;
+  /** What managers and office users see of shift costing. Admins always see full figures. */
+  costingAccess: { manager: CostingAccess; office: CostingAccess };
 };
+
+export type CostingAccess = "full" | "indicator" | "none";
+
+export type EmailNotice = "requests" | "cancellations" | "shifts";
 
 export type Invoice = {
   id: string;

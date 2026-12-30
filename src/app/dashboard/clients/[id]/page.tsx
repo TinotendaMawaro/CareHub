@@ -42,7 +42,10 @@ import { isoToZonedInput } from "@/lib/format";
 import { useParticipantPlans, usePlanBudgets, useBudgetSummary, useExpensesNew, useBudgetAdjustments } from "@/hooks/use-budgets";
 import { useShifts } from "@/hooks/use-shifts";
 import ShiftTable from "@/components/scheduling/ShiftTable";
-import { ArrowLeft, Plus, Download, CalendarDays, Tags, Archive, ArchiveRestore, ReceiptText } from "lucide-react";
+import { ClientServicesCard } from "@/components/clients/client-services-card";
+import { ClientAreaCard } from "@/components/clients/client-area-card";
+import { CategoryField } from "@/components/app/category-field";
+import { ArrowLeft, Plus, Download, CalendarDays, Tags, Archive, ArchiveRestore, ReceiptText, History } from "lucide-react";
 import Link from "next/link";
 import { downloadCsv } from "@/lib/csv";
 import type { ParticipantPlan, PlanBudget, BudgetSummary, NewExpense, BudgetAdjustment } from "@/lib/types";
@@ -132,7 +135,10 @@ export default function ClientProfilePage() {
             <Link href={`/dashboard/clients/${client.id}/billing`}><ReceiptText className="mr-1.5 h-4 w-4" />Billing report</Link>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <Link href={`/print/calendar?kind=client&id=${client.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print calendar</Link>
+            <Link href={`/print/calendar?kind=client&id=${client.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print schedule</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/dashboard/activity?entity=client&id=${client.id}&from=2020-01-01`}><History className="mr-1.5 h-4 w-4" />History</Link>
           </Button>
           <Select value={selectedPlanId} onValueChange={setSelectedPlanId}>
             <SelectTrigger className="w-full sm:w-72">
@@ -195,6 +201,7 @@ export default function ClientProfilePage() {
                   <p className="break-words font-medium">{value || <span className="font-normal text-muted-foreground">Not set</span>}</p>
                 </div>
               ))}
+              <CategoryField kind="client" id={clientId} />
             </CardContent>
           </Card>
           <ClientStaffInfo client={client} onSaveGeneral={async (generalInfo) => { await updateClient(client.id, { generalInfo }); reload(); }} />
@@ -241,6 +248,8 @@ export default function ClientProfilePage() {
         </TabsContent>
 
         <TabsContent value="plan" className="space-y-4">
+          <ClientServicesCard clientId={clientId} />
+          <ClientAreaCard clientId={clientId} />
           {selectedPlan ? (
             <>
               <NdisPlan key={selectedPlan.id} client={client} plan={selectedPlan} onSave={(patch) => updatePlan(selectedPlan.id, patch)} />

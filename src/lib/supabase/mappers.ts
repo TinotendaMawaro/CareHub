@@ -133,6 +133,7 @@ export function mapCaregiver(r: any): Caregiver {
     profilePictureUrl: r.profile_picture_url ?? undefined,
     fcmToken: r.push_token ?? undefined,
     contractStatus: r.contract_status ?? 'Active',
+    maxWeeklyHours: r.max_weekly_hours == null ? null : Number(r.max_weekly_hours),
     currentShiftId: r.current_shift_id ?? undefined,
     evvCompliance: r.evv_compliance ?? 'Unknown',
     clientsWorkedWith: Array.isArray(r.clients_worked_with) ? r.clients_worked_with : [],
@@ -153,6 +154,7 @@ export function toCaregiverRow(d: Partial<Caregiver>): Record<string, unknown> {
   if (d.profilePictureUrl !== undefined) row.profile_picture_url = d.profilePictureUrl;
   if (d.fcmToken !== undefined) row.push_token = d.fcmToken;
   if (d.contractStatus !== undefined) row.contract_status = d.contractStatus;
+  if (d.maxWeeklyHours !== undefined) row.max_weekly_hours = d.maxWeeklyHours;
   if (d.currentShiftId !== undefined) row.current_shift_id = d.currentShiftId;
   if (d.evvCompliance !== undefined) row.evv_compliance = d.evvCompliance;
   if (d.clientsWorkedWith !== undefined) row.clients_worked_with = d.clientsWorkedWith;
@@ -172,7 +174,7 @@ export function shiftNames(r: any, clients: Client[] = [], caregivers: Caregiver
   const caregiver = caregivers.find((c) => c.id === r.caregiver_id);
   const w = Array.isArray(r.caregivers) ? r.caregivers[0] : r.caregivers;
   return {
-    clientName: client?.fullName || embeddedClientName(r) || 'Unknown client',
+    clientName: r.kind === 'office' ? 'Office shift' : client?.fullName || embeddedClientName(r) || 'Unknown client',
     caregiverName: caregiver?.name || w?.name || (r.caregiver_id ? 'Unknown staff' : 'Unassigned'),
   };
 }
@@ -181,7 +183,8 @@ export function mapShift(r: any, clients: Client[] = [], caregivers: Caregiver[]
   return {
     id: str(r.id)!,
     shiftId: str(r.id)!,
-    clientId: str(r.client_id)!,
+    clientId: str(r.client_id) ?? '',
+    kind: r.kind === 'office' ? 'office' : 'client',
     caregiverId: r.caregiver_id ?? null,
     serviceType: r.service_type,
     date: str(r.date)?.split('T')[0] ?? '',
@@ -229,6 +232,9 @@ export function mapShift(r: any, clients: Client[] = [], caregivers: Caregiver[]
     dropoffAddress: optStr(r.dropoff_address),
     cancelledBy: r.cancelled_by ?? undefined,
     cancelNdisReason: r.cancel_ndis_reason ?? undefined,
+    published: r.published !== false,
+    allowHandback: r.allow_handback !== false,
+    billing: (['cover', 'billing'].includes(r.billing) ? r.billing : 'standard') as Shift['billing'],
     ...shiftNames(r, clients, caregivers),
   };
 }
@@ -728,6 +734,15 @@ export function mapPayrollSettings(r: any): PayrollSettings {
     varianceFlagMinutes: num(r.variance_flag_minutes),
     ordinaryHoursFlag: num(r.ordinary_hours_flag),
     cancellationBillablePercent: num(r.cancellation_billable_percent),
+    overtimePercent: r.overtime_percent == null ? 50 : num(r.overtime_percent),
+    overtimeCode: str(r.overtime_code) ?? null,
+    kmRate: r.km_rate == null ? 0.88 : num(r.km_rate),
+    superPercent: r.super_percent == null ? 12 : num(r.super_percent),
+    estimateOvertime: r.estimate_overtime !== false,
+    dailyOtHours: r.daily_ot_hours == null ? 10 : num(r.daily_ot_hours),
+    weeklyOtHours: r.weekly_ot_hours == null ? 38 : num(r.weekly_ot_hours),
+    otFirstHours: r.ot_first_hours == null ? 2 : num(r.ot_first_hours),
+    autoApproveMinutes: r.auto_approve_minutes == null ? 0 : num(r.auto_approve_minutes),
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
   };
@@ -785,6 +800,8 @@ export function mapTimesheetTotal(r: any): TimesheetTotal {
     grossPaySegments: num(r.gross_pay_segments),
     adjustments: num(r.adjustments),
     totalGross: num(r.total_gross),
+    travelKm: num(r.travel_km),
+    travelPay: num(r.travel_pay),
   };
 }
 
@@ -883,6 +900,15 @@ export function toPayrollSettingsRow(d: Partial<PayrollSettings>): Record<string
   if (d.varianceFlagMinutes !== undefined) row.variance_flag_minutes = d.varianceFlagMinutes;
   if (d.ordinaryHoursFlag !== undefined) row.ordinary_hours_flag = d.ordinaryHoursFlag;
   if (d.cancellationBillablePercent !== undefined) row.cancellation_billable_percent = d.cancellationBillablePercent;
+  if (d.overtimePercent !== undefined) row.overtime_percent = d.overtimePercent;
+  if (d.overtimeCode !== undefined) row.overtime_code = d.overtimeCode || null;
+  if (d.kmRate !== undefined) row.km_rate = d.kmRate;
+  if (d.superPercent !== undefined) row.super_percent = d.superPercent;
+  if (d.estimateOvertime !== undefined) row.estimate_overtime = d.estimateOvertime;
+  if (d.dailyOtHours !== undefined) row.daily_ot_hours = d.dailyOtHours;
+  if (d.weeklyOtHours !== undefined) row.weekly_ot_hours = d.weeklyOtHours;
+  if (d.otFirstHours !== undefined) row.ot_first_hours = d.otFirstHours;
+  if (d.autoApproveMinutes !== undefined) row.auto_approve_minutes = d.autoApproveMinutes;
   return row;
 }
 

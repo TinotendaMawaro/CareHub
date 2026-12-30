@@ -1,5 +1,6 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Location from 'expo-location';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, H1, Input, Label, Muted, Pill, Screen, TypeTag, colors } from '@/components/ui';
@@ -7,10 +8,11 @@ import { DocRow } from '@/components/documents';
 import { ReadAndSignCard, fetchToSign, type ToSign } from '@/components/read-and-sign';
 import { CarePlanCard, FacilityFormsCard, InfoItem, NeedToKnowModal, fetchCare, infoSection, requiredLeft, type CarePlan, type InfoEntry, type SiteForm } from '@/components/shift-care';
 import { ShareWithFamily } from '@/components/share-with-family';
-import { ConfirmCard, InstructionsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
+import { AwakeCard, ConfirmCard, HandBackCard, InstructionsCard, PartsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
 import { useSession } from '@/hooks/use-session';
 import { DOC_SELECT, type Doc } from '@/lib/documents';
 import { formatDay, formatTime, hoursLabel, localDate } from '@/lib/format';
+import { loadRequestOptions } from '@/lib/requests';
 import { parseError, rpc, supabase } from '@/lib/supabase';
 
 type Client = { id: string; first_name: string; last_name: string; address: string | null; allergies: string[]; care_plan: string | null; emergency_contact: string | null; phone: string | null };
@@ -32,6 +34,8 @@ type Shift = {
   shift_tasks?: Task[];
   require_client_signature?: boolean;
   require_worker_signature?: boolean;
+  allow_handback?: boolean;
+  kind?: 'client' | 'office';
   shift_attachments?: Attachment[];
   // this worker's own row: RLS only returns their own
   me?: { caregiver_id: string; confirmation: 'pending' | 'confirmed' | null; planned_start: string | null; planned_end: string | null }[];
@@ -55,10 +59,12 @@ async function currentPosition(): Promise<{ lat: number; lng: number; accuracy: 
 
 const BASE = 'id,start_time,end_time,status,is_sleepover,ratio,notes,approval_status,reject_reason,approved_at,geofence_required,cancel_reason,sites(name,address),shift_clients(clients(id,first_name,last_name,address,allergies,care_plan,emergency_contact,phone)),shift_workers(caregiver_id,clock_in_time,clock_out_time,hours_worked)';
 const EXTRA = ',bonus_amount,planned_break_minutes,break_paid,address,dropoff_address,cancelled_by,shift_types(name,colour),shift_tasks(id,label,mandatory,done_at,sort),' +
-  'require_client_signature,require_worker_signature,shift_attachments(id,name,path,mime,size_bytes),me:shift_workers(caregiver_id,confirmation,planned_start,planned_end)';
+  'require_client_signature,require_worker_signature,shift_attachments(id,name,path,mime,size_bytes),me:shift_workers(caregiver_id,confirmation,planned_start,planned_end),allow_handback';
 
 /** Asks for the newer columns first and falls back, so the app keeps working against an older database. */
 async function fetchShiftRow(id: string) {
+  const newest = await supabase.from('shifts').select(BASE + EXTRA + ',kind').eq('id', id).maybeSingle();
+  if (!newest.error) return newest;
   const full = await supabase.from('shifts').select(BASE + EXTRA).eq('id', id).maybeSingle();
   return full.error ? supabase.from('shifts').select(BASE).eq('id', id).maybeSingle() : full;
 }
@@ -103,6 +109,12 @@ export default function ShiftScreen() {
   const [brkTouched, setBrkTouched] = useState(false);
   const [taskBusy, setTaskBusy] = useState<string | null>(null);
   const [sigMissing, setSigMissing] = useState(0);
+  // the worker's own open change request for this shift, and whether they may ask for changes
+  const [change, setChange] = useState<{ id: string; start_time: string; end_time: string } | null>(null);
+  const [canChange, setCanChange] = useState(false);
+  // staff may send the hours they actually worked on a finished shift
+  const [canFix, setCanFix] = useState(false);
+  const [focusedAt, setFocusedAt] = useState(0);
 
   const caregiverId = me?.caregiverId ?? '';
   const apply = useCallback(([s, t, n, d, i, g, sign, records, where, atSite]: Awaited<ReturnType<typeof fetchShift>>) => {
@@ -126,6 +138,22 @@ export default function ShiftScreen() {
     void fetchShift(id, caregiverId).then((r) => { if (alive) apply(r); });
     return () => { alive = false; };
   }, [id, caregiverId, apply]);
+
+  // Re-read on focus: coming back from the request screen shows the request straight away.
+  useFocusEffect(useCallback(() => {
+    let alive = true;
+    void Promise.all([
+      supabase.from('shift_requests').select('id,start_time,end_time').eq('shift_id', id).eq('status', 'pending').maybeSingle(),
+      loadRequestOptions(),
+    ]).then(([r, o]) => {
+      if (!alive) return;
+      setChange(r.error ? null : (r.data as typeof change));
+      setCanChange(!!o?.edits);
+      setCanFix(!!o?.edits && (o?.past_days ?? 0) > 0);
+      setFocusedAt(Date.now());
+    });
+    return () => { alive = false; };
+  }, [id]));
 
   // The planned unpaid break is filled in until the worker types their own.
   const plannedUnpaid = shift && !shift.break_paid ? Number(shift.planned_break_minutes ?? 0) : 0;
@@ -209,6 +237,8 @@ export default function ShiftScreen() {
 
   const started = !!mine?.clock_in_time;
   const ended = !!mine?.clock_out_time;
+  // over: clocked out, or the end time has passed without a clock-in
+  const finished = ended || (!started && focusedAt > 0 && new Date(shift.end_time).getTime() <= focusedAt);
   const atSite = !!shift.sites && place?.use_site_address !== false;
   const address = shift.address ?? (atSite ? shift.sites?.address : null) ?? clients[0]?.address ?? null;
   const canRecord = started && !ended && !locked;
@@ -222,13 +252,15 @@ export default function ShiftScreen() {
   const pending = myRow?.confirmation === 'pending' && !started && !cancelled;
   const needClientSig = !!shift.require_client_signature && clients.length === 1;
   const needWorkerSig = !!shift.require_worker_signature;
+  // office work (training, admin): no client, and the system clocks you in and out at the rostered times
+  const office = shift.kind === 'office';
 
   return (
     <Screen>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 4 }}>
           <H1>{formatDay(shift.start_time, org.timezone)}, {formatTime(shift.start_time, org.timezone)}-{formatTime(shift.end_time, org.timezone)}</H1>
-          <Muted>{hoursLabel(shift.start_time, shift.end_time)} | {shift.is_sleepover ? 'Sleepover' : 'Active'} | ratio {shift.ratio}</Muted>
+          <Muted>{hoursLabel(shift.start_time, shift.end_time)} | {office ? `Office shift${shift.sites?.name ? ` at ${shift.sites.name}` : ''}` : `${shift.is_sleepover ? 'Sleepover' : 'Active'} | ratio ${shift.ratio}`}</Muted>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
             {shift.shift_types && <TypeTag name={shift.shift_types.name} colour={shift.shift_types.colour} />}
             {ended ? <Pill text="You finished" tone="ok" /> : started ? <Pill text="In progress" tone="brand" /> : <Pill text={shift.status} tone={cancelled ? 'danger' : 'muted'} />}
@@ -243,6 +275,52 @@ export default function ShiftScreen() {
         </View>
 
         {pending && <ConfirmCard shiftId={shift.id} onConfirmed={() => void load()} onDeclined={() => router.back()} />}
+        {!pending && !started && !cancelled && !locked && myRow && org.handbackEnabled && shift.allow_handback !== false && new Date(shift.start_time).getTime() > focusedAt && (
+          <HandBackCard shiftId={shift.id} startTime={shift.start_time} hours={org.handbackHours ?? 48} tz={org.timezone} now={focusedAt} officePhone={org.phone} onDone={() => router.back()} />
+        )}
+
+        {change && finished && (
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: colors.warn }}>
+            <Label>Hours sent to the office</Label>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>
+              {formatDay(change.start_time, org.timezone)}, {formatTime(change.start_time, org.timezone)}-{formatTime(change.end_time, org.timezone)}
+            </Text>
+            <Muted>Waiting for the office to check them.</Muted>
+            <Button title="View, update or withdraw" kind="outline" onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} />
+          </Card>
+        )}
+        {!change && canFix && finished && !locked && !cancelled && clients.length === 1 && team.length <= 1 && (
+          <Pressable onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} accessibilityRole="button" accessibilityLabel="Send the hours you actually worked">
+            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>{started ? 'Times wrong?' : 'Forgot to clock in?'}</Text>
+                <Muted>Send the office the hours you actually worked.</Muted>
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 22 }}>›</Text>
+            </Card>
+          </Pressable>
+        )}
+        {change && !started && !finished && (
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: colors.warn }}>
+            <Label>Change requested</Label>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>
+              {formatDay(change.start_time, org.timezone)}, {formatTime(change.start_time, org.timezone)}-{formatTime(change.end_time, org.timezone)}
+            </Text>
+            <Muted>Waiting for the office. The times above stay until they approve it, and you can&apos;t start the shift until then.</Muted>
+            <Button title="View, update or withdraw" kind="outline" onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} />
+          </Card>
+        )}
+        {!change && canChange && !started && !finished && !locked && !cancelled && clients.length === 1 && team.length <= 1 && (
+          <Pressable onPress={() => router.push({ pathname: '/shift-request', params: { shift: shift.id } })} accessibilityRole="button" accessibilityLabel="Request a change to this shift">
+            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>Need a different time?</Text>
+                <Muted>Ask the office to change the day, times, type or address.</Muted>
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 22 }}>›</Text>
+            </Card>
+          </Pressable>
+        )}
 
         {!cancelled && !ended && <ReadAndSignCard items={toSign} item={signing} onOpen={setSigning} onSigned={load} />}
 
@@ -251,6 +329,7 @@ export default function ShiftScreen() {
         )}
         {shift.reject_reason && <Banner tone="warn" text={`The office sent this back: ${shift.reject_reason}`} />}
         <InstructionsCard text={shift.notes} files={shift.shift_attachments ?? []} />
+        <PartsCard shiftId={shift.id} clients={clients} tz={org.timezone} />
 
         {address && (
           <Card>
@@ -285,7 +364,7 @@ export default function ShiftScreen() {
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, opacity: taskBusy === t.id ? 0.5 : 1 }}
                 >
                   <View style={{ width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: t.done_at ? colors.ok : colors.muted, backgroundColor: t.done_at ? colors.ok : '#fff', alignItems: 'center', justifyContent: 'center' }}>
-                    {t.done_at && <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>✓</Text>}
+                    {t.done_at && <Ionicons name="checkmark" size={16} color="#fff" />}
                   </View>
                   <Text style={{ flex: 1, color: colors.text, textDecorationLine: t.done_at ? 'line-through' : 'none' }}>{t.label}</Text>
                   {t.mandatory && !t.done_at && <Pill text="Required" tone="warn" />}
@@ -310,7 +389,7 @@ export default function ShiftScreen() {
           return <CarePlanCard key={p.plan_id} shiftId={shift.id} plan={p} clientName={c?.first_name ?? 'the client'} canRecord={canRecord} onChanged={load} />;
         })}
 
-        {!cancelled && <TripsCard shiftId={shift.id} canEdit={!locked} />}
+        {!cancelled && <TripsCard shiftId={shift.id} canEdit={!locked} odometerRequired={!!org.tripOdometerRequired} />}
 
         {started && (
           <SignOffCard
@@ -333,13 +412,21 @@ export default function ShiftScreen() {
 
         {error && <Banner text={error} />}
 
-        {!started && !ended && (
+        {office && !cancelled && (
+          <Banner tone="ok" text={ended ? 'Office shift done. You were clocked out automatically.' : started ? "Office shift: you're clocked in. You'll be clocked out automatically at the end time." : "Office shift: no need to clock in. You're clocked in and out automatically at the rostered times."} />
+        )}
+
+        {shift.is_sleepover && !office && !cancelled && (started || ended) && (
+          <AwakeCard shiftId={shift.id} start={shift.start_time} end={shift.end_time} tz={org.timezone} canAdd={!locked} />
+        )}
+
+        {!office && !started && !ended && (
           <>
             {mustSign > 0 && !cancelled && <Banner tone="warn" text={`Read and sign ${mustSign === 1 ? 'the required document' : `${mustSign} required documents`} above before you start.`} />}
-            <Button title="Start shift" onPress={askThenStart} loading={busy === 'start'} disabled={cancelled || mustSign > 0} />
+            <Button title="Start shift" onPress={askThenStart} loading={busy === 'start'} disabled={cancelled || mustSign > 0 || !!change} />
           </>
         )}
-        {!started && !ended && !cancelled && shift.geofence_required !== false && (
+        {!office && !started && !ended && !cancelled && shift.geofence_required !== false && (
           <Muted>Starting needs your location: you must be at {atSite ? shift.sites!.name : <>the client&apos;s address</>}.</Muted>
         )}
 
@@ -353,9 +440,9 @@ export default function ShiftScreen() {
           />
         ))}
 
-        {started && !locked && <ShareWithFamily shiftId={shift.id} clients={clients} />}
+        {!office && started && !locked && <ShareWithFamily shiftId={shift.id} clients={clients} />}
 
-        {started && !ended && (
+        {!office && started && !ended && (
           <Card>
             <Label>Unpaid break taken (minutes)</Label>
             <Input value={breakValue} onChangeText={(v) => { setBrkTouched(true); setBrk(v); }} keyboardType="number-pad" style={{ width: 120 }} />
@@ -367,7 +454,7 @@ export default function ShiftScreen() {
             <Button title="End shift" kind="danger" onPress={confirmEnd} loading={busy === 'end'} disabled={openRequired > 0 || sigMissing > 0 || left.tasks > 0 || left.forms > 0} style={{ marginTop: 8 }} />
           </Card>
         )}
-        {ended && <Banner tone="ok" text={`You worked ${Number(mine?.hours_worked ?? 0).toFixed(2)} hours on this shift.`} />}
+        {ended && !office && <Banner tone="ok" text={`You worked ${Number(mine?.hours_worked ?? 0).toFixed(2)} hours on this shift.`} />}
       </ScrollView>
       <NeedToKnowModal briefs={briefs} visible={reading} busy={busy === 'start'} error={error} onRead={() => void start(true)} onClose={() => setReading(false)} />
     </Screen>

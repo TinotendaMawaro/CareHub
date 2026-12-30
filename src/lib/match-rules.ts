@@ -8,6 +8,8 @@ export type Posting = { match_mode: MatchMode; approval: "auto" | "manual"; audi
 export type StaffMatch = {
   caregiver_id: string; name: string; avatar_url: string | null; percent: number; met: string[]; missing: string[]; clashes: number; leave_days: number;
   unavailable: boolean; on_team: boolean; past_shifts: number; hours_this_week: number; distance_km: number | null;
+  /** These shifts would take them past the most hours a week set on their profile. */
+  over_hours?: boolean;
 };
 
 export const MATCH_MODES: { value: MatchMode; label: string; hint: string }[] = [
@@ -35,11 +37,12 @@ export function heldState(q: Qualification, staff: string, rows: HeldRow[], docs
   return { ...proof, state: !proof.until || proof.until > soon ? "held" : proof.until >= today ? "expiring" : "expired" };
 }
 
-export const isFree = (m: Pick<StaffMatch, "clashes" | "leave_days" | "unavailable">) => m.clashes === 0 && m.leave_days === 0 && !m.unavailable;
+type Standing = Pick<StaffMatch, "clashes" | "leave_days" | "unavailable" | "over_hours">;
+export const isFree = (m: Standing) => m.clashes === 0 && m.leave_days === 0 && !m.unavailable && !m.over_hours;
 /** What stands in the way of assigning someone, in words. `total` is how many shifts were asked about. */
-export function conflicts(m: Pick<StaffMatch, "clashes" | "leave_days" | "unavailable">, total: number): string[] {
+export function conflicts(m: Standing, total: number): string[] {
   const of = (n: number) => (total > 1 ? ` for ${n} of ${total} shifts` : "");
-  return [m.clashes > 0 && `Already on another shift${of(m.clashes)}`, m.leave_days > 0 && `On leave${of(m.leave_days)}`, m.unavailable && "Marked unavailable"].filter((x): x is string => !!x);
+  return [m.clashes > 0 && `Already on another shift${of(m.clashes)}`, m.leave_days > 0 && `On leave${of(m.leave_days)}`, m.unavailable && "Marked unavailable", !!m.over_hours && "Goes over their weekly hours"].filter((x): x is string => !!x);
 }
 /** Who a posting would reach, judged the same way the database does. */
 export function reaches(p: Posting, list: StaffMatch[], siteStaff: string[]): StaffMatch[] {

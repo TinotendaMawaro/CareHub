@@ -4,13 +4,14 @@ import { confirmDialog } from "@/components/ui/app-dialogs";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CalendarDays, PlusCircle } from "lucide-react";
+import { CalendarDays, Inbox, PlusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import ShiftTable from "@/components/scheduling/ShiftTable";
 import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import ShiftDetailSheet from "@/components/shifts/shift-detail-sheet";
 import { useShifts } from "@/hooks/use-shifts";
+import { useNavCounts } from "@/hooks/use-nav-counts";
 import { useToast } from "@/hooks/use-toast";
 import { parseRpcError, shiftRpc } from "@/lib/shift-rpc";
 import type { Shift } from "@/lib/types";
@@ -28,13 +29,14 @@ function SchedulingInner() {
   const router = useRouter();
   const { toast } = useToast();
   const { shifts, loading, caregivers } = useShifts();
+  const { requests } = useNavCounts();
   const [creating, setCreating] = useState(params.get("new") === "1");
   // ?shift=<id> opens that shift (links from notifications and other pages)
   const [openId, setOpenId] = useState<string | null>(() => params.get("shift"));
 
   // Move Scheduled -> Late -> No Show as time passes.
   useEffect(() => {
-    void shiftRpc.syncStatuses().catch(() => {});
+    void shiftRpc.runShiftClock().catch(() => {});
   }, []);
 
   /** Run one or more RPCs and report the outcome. The realtime subscription refreshes the table. */
@@ -68,12 +70,18 @@ function SchedulingInner() {
     <>
       <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="font-headline text-2xl font-bold sm:text-3xl">Shifts</h1>
-          <p className="text-muted-foreground">Create, staff, split and approve shifts for clients and staff.</p>
+          <h1 className="font-headline text-2xl font-bold sm:text-3xl">Shift list</h1>
+          <p className="text-muted-foreground">Every shift in one searchable table: bulk-edit, staff, split and export. Use the roster to plan visually.</p>
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
           <Button variant="outline" asChild>
-            <Link href="/dashboard/schedule"><CalendarDays className="mr-2 h-4 w-4" />Calendar</Link>
+            <Link href="/dashboard/shift-requests" aria-label={requests ? `Shift requests, ${requests} waiting` : "Shift requests"}>
+              <Inbox className="mr-2 h-4 w-4" />Requests
+              {requests > 0 && <span className="ml-2 rounded-full bg-red-600 px-1.5 text-xs font-semibold text-white">{requests}</span>}
+            </Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/dashboard/roster"><CalendarDays className="mr-2 h-4 w-4" />Roster</Link>
           </Button>
           <Button onClick={() => setCreating(true)}>
             <PlusCircle className="mr-2 h-4 w-4" />New shifts

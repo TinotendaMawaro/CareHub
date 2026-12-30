@@ -4,9 +4,9 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  BarChart3, Building2, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
+  BarChart3, Building2, CalendarDays, CalendarRange, CarFront, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
   DollarSign, FileText, FileWarning, Files, FolderOpen, HeartHandshake, LayoutDashboard, LogOut, MessageSquare, Receipt,
-  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield, Sparkles, TrendingUp, ListChecks, Inbox,
+  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield, Sparkles, TrendingUp, ListChecks, Inbox, History, Plug,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ import { useNavCounts } from "@/hooks/use-nav-counts";
 import { initials } from "@/lib/avatar";
 import { ROLE_LABEL } from "@/lib/roles";
 
-type CountKey = "requests" | "approvals" | "incidents" | "chat" | "onboarding" | "documents" | "expiredStaff" | "expiredClients";
+type CountKey = "requests" | "familyRequests" | "approvals" | "incidents" | "chat" | "onboarding" | "documents" | "expiredStaff" | "expiredClients";
 type Leaf = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: CountKey; adminOnly?: boolean };
 type Section = { id: string; label: string; icon: React.ComponentType<{ className?: string }>; items: Leaf[] };
 
@@ -36,9 +36,9 @@ const SECTIONS: Section[] = [
   {
     id: "scheduling", label: "Scheduling", icon: CalendarRange,
     items: [
-      { href: "/dashboard/scheduling", label: "Shifts", icon: CalendarRange },
-      { href: "/dashboard/schedule", label: "Calendar", icon: CalendarDays },
-      { href: "/dashboard/roster", label: "Roster", icon: Briefcase },
+      { href: "/dashboard/roster", label: "Roster", icon: CalendarDays },
+      { href: "/dashboard/scheduling", label: "Shift list", icon: ListChecks },
+      { href: "/dashboard/shift-requests", label: "Shift requests", icon: Inbox, badge: "requests" },
       { href: "/dashboard/smart-match", label: "Smart Match", icon: Sparkles },
       { href: "/dashboard/approvals", label: "Approvals", icon: CheckCheck, badge: "approvals" },
     ],
@@ -58,7 +58,7 @@ const SECTIONS: Section[] = [
     id: "communication", label: "Communication", icon: MessageSquare,
     items: [
       { href: "/dashboard/chat", label: "Chat", icon: MessageSquare, badge: "chat" },
-      { href: "/dashboard/requests", label: "Family requests", icon: Inbox, badge: "requests" },
+      { href: "/dashboard/requests", label: "Family requests", icon: Inbox, badge: "familyRequests" },
     ],
   },
   {
@@ -76,6 +76,7 @@ const SECTIONS: Section[] = [
     id: "finance", label: "Finance", icon: Wallet,
     items: [
       { href: "/dashboard/timesheets", label: "Timesheets", icon: Clock },
+      { href: "/dashboard/travel", label: "Travel", icon: CarFront },
       { href: "/dashboard/invoices", label: "Invoices", icon: Receipt },
       { href: "/dashboard/reports/missing-funds", label: "Missing funds", icon: Wallet },
       { href: "/dashboard/pricing", label: "Prices & pay", icon: DollarSign },
@@ -97,11 +98,26 @@ const SECTIONS: Section[] = [
       { href: "/dashboard/settings?tab=roles", label: "Roles & permissions", icon: Shield },
       { href: "/dashboard/settings?tab=security", label: "Security", icon: ShieldAlert },
       { href: "/dashboard/settings?tab=terms", label: "Policies & terms", icon: FileText },
+      { href: "/dashboard/integrations", label: "Integrations", icon: Plug },
+      { href: "/dashboard/activity", label: "Activity log", icon: History },
     ],
   },
 ];
 
 const STORE_KEY = "carehub.sidebar.open";
+
+/** Each section has its own hue: icons sit in a glossy tile of that colour with a soft glow. */
+const HUE: Record<string, string> = {
+  home: "#10b981", scheduling: "#6366f1", people: "#ec4899", communication: "#0ea5e9",
+  documentation: "#f59e0b", finance: "#14b8a6", insights: "#8b5cf6", admin: "#64748b",
+};
+function Tile({ icon: I, hue, active, small }: { icon: React.ComponentType<{ className?: string }>; hue: string; active?: boolean; small?: boolean }) {
+  return (
+    <span className={cn("icon-tile", small && "icon-tile-sm", active && "icon-tile-active")} style={{ "--c": hue } as React.CSSProperties}>
+      <I className={small ? "h-3 w-3" : "h-3.5 w-3.5"} />
+    </span>
+  );
+}
 
 function readOpen(): Record<string, boolean> {
   try {
@@ -232,7 +248,7 @@ function SidebarInner() {
             <SidebarMenuItem>
               <SidebarMenuButton asChild isActive={pathname === "/dashboard"} tooltip={HOME.label}>
                 <Link href="/dashboard" onClick={() => isMobile && setOpenMobile(false)}>
-                  <HOME.icon className="h-5 w-5" />
+                  <Tile icon={HOME.icon} hue={HUE.home} active={pathname === "/dashboard"} />
                   <span>{HOME.label}</span>
                 </Link>
               </SidebarMenuButton>
@@ -254,7 +270,7 @@ function SidebarInner() {
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <SidebarMenuButton isActive={activeHere} tooltip={section.label} className="relative">
-                          <section.icon className="h-5 w-5" />
+                          <Tile icon={section.icon} hue={HUE[section.id]} active={activeHere} />
                           {total > 0 && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-primary" />}
                         </SidebarMenuButton>
                       </DropdownMenuTrigger>
@@ -262,7 +278,7 @@ function SidebarInner() {
                         <DropdownMenuLabel>{section.label}</DropdownMenuLabel>
                         {items.map((i) => (
                           <DropdownMenuItem key={i.href} onSelect={() => go(i.href)} className="gap-2">
-                            <i.icon className="h-4 w-4" />{i.label}
+                            <span className="icon-glow inline-flex" style={{ "--c": HUE[section.id] } as React.CSSProperties}><i.icon className="h-4 w-4" /></span>{i.label}
                             {i.badge && <CountPill n={counts[i.badge]} alert={i.badge.startsWith("expired")} />}
                           </DropdownMenuItem>
                         ))}
@@ -274,7 +290,7 @@ function SidebarInner() {
                       aria-expanded={isOpen}
                       className={cn("font-medium text-sidebar-foreground/75", activeHere && "text-sidebar-foreground")}
                     >
-                      <section.icon className="h-5 w-5" />
+                      <Tile icon={section.icon} hue={HUE[section.id]} active={activeHere} />
                       <span>{section.label}</span>
                       {!isOpen && <CountPill n={total} muted />}
                       <ChevronDown className={cn("h-4 w-4 shrink-0 opacity-60 transition-transform duration-200", isOpen ? "rotate-0" : "-rotate-90", !isOpen && total > 0 ? "ml-1" : "ml-auto")} />
@@ -288,7 +304,7 @@ function SidebarInner() {
                             <SidebarMenuSubItem key={i.href}>
                               <SidebarMenuSubButton asChild isActive={matches(i.href, pathname, tab)}>
                                 <Link href={i.href} onClick={() => isMobile && setOpenMobile(false)} tabIndex={isOpen ? 0 : -1}>
-                                  <i.icon className="h-4 w-4" />
+                                  <span className={cn("icon-glow inline-flex", matches(i.href, pathname, tab) && "icon-glow-on")} style={{ "--c": HUE[section.id] } as React.CSSProperties}><i.icon className="h-4 w-4" /></span>
                                   <span className="truncate">{i.label}</span>
                                   {i.badge && <CountPill n={counts[i.badge]} alert={i.badge.startsWith("expired")} />}
                                 </Link>

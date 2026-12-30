@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "./use-auth";
-import type { Organisation } from "@/lib/types";
+import type { CostingAccess, Organisation } from "@/lib/types";
 
 const DEFAULT_ORG: Organisation = {
   name: "CareHub",
@@ -27,6 +27,27 @@ const DEFAULT_ORG: Organisation = {
   clockInNeedToKnow: false,
   matchDefault: "none",
   matchEditors: "admin",
+  staffShiftEdits: false,
+  staffShiftCreate: false,
+  staffRequestMode: "review",
+  staffChooseService: false,
+  fundingCheck: "off",
+  staffPastDays: 0,
+  emailNotices: [],
+  clientTypes: [],
+  jobTitles: [],
+  advertAutoAssign: false,
+  draftRostering: false,
+  handbackEnabled: false,
+  handbackHours: 48,
+  handbackToBoard: false,
+  tripOdometerRequired: false,
+  autoClockSleepover: false,
+  allowStaffOverlap: false,
+  officeShifts: true,
+  lowMarginPct: 15,
+  lossMarginPct: 0,
+  costingAccess: { manager: "full", office: "indicator" },
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -51,6 +72,7 @@ export function mapOrganisation(r: any): Organisation {
     bankDetails: r.bank_details ?? undefined,
     xeroAccountCode: r.xero_account_code ?? DEFAULT_ORG.xeroAccountCode,
     xeroTaxType: r.xero_tax_type ?? DEFAULT_ORG.xeroTaxType,
+    ndisRegistrationNumber: r.ndis_registration_number ?? undefined,
     defaultGeofenceRequired: r.default_geofence_required ?? DEFAULT_ORG.defaultGeofenceRequired,
     defaultGeofenceRadiusM: Number(r.default_geofence_radius_m ?? DEFAULT_ORG.defaultGeofenceRadiusM),
     enforceGeofenceOnEnd: !!r.enforce_geofence_on_end,
@@ -62,8 +84,36 @@ export function mapOrganisation(r: any): Organisation {
     clockInNeedToKnow: !!r.clock_in_need_to_know,
     matchDefault: r.match_default ?? "none",
     matchEditors: r.match_editors ?? "admin",
+    staffShiftEdits: !!r.staff_shift_edits,
+    staffShiftCreate: !!r.staff_shift_create,
+    staffRequestMode: r.staff_request_mode === "auto" ? "auto" : "review",
+    staffChooseService: !!r.staff_choose_service,
+    fundingCheck: (["warn", "block"].includes(r.funding_check) ? r.funding_check : "off") as Organisation["fundingCheck"],
+    staffPastDays: Math.max(0, Math.min(31, Number(r.staff_past_days) || 0)),
+    emailNotices: (Array.isArray(r.email_notices) ? r.email_notices : []).filter((x: string) =>
+      ["requests", "cancellations", "shifts"].includes(x)) as Organisation["emailNotices"],
+    clientTypes: Array.isArray(r.client_types) ? r.client_types : [],
+    jobTitles: Array.isArray(r.job_titles) ? r.job_titles : [],
+    advertAutoAssign: !!r.advert_auto_assign,
+    draftRostering: !!r.draft_rostering,
+    handbackEnabled: !!r.handback_enabled,
+    handbackHours: Math.max(0, Math.min(720, Number(r.handback_hours ?? 48))),
+    handbackToBoard: !!r.handback_to_board,
+    tripOdometerRequired: !!r.trip_odometer_required,
+    autoClockSleepover: !!r.auto_clock_sleepover,
+    allowStaffOverlap: !!r.allow_staff_overlap,
+    officeShifts: r.office_shifts !== false,
+    lowMarginPct: r.low_margin_pct == null ? 15 : Number(r.low_margin_pct),
+    lossMarginPct: r.loss_margin_pct == null ? 0 : Number(r.loss_margin_pct),
+    costingAccess: {
+      manager: access(r.costing_access?.manager, "full"),
+      office: access(r.costing_access?.office, "indicator"),
+    },
   };
 }
+
+const access = (v: unknown, fallback: CostingAccess): CostingAccess =>
+  v === "full" || v === "indicator" || v === "none" ? v : fallback;
 
 export function toOrganisationRow(d: Partial<Organisation>): Record<string, unknown> {
   const map: Record<string, string> = {
@@ -72,11 +122,21 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     timezone: "timezone", state: "state", currency: "currency", invoicePrefix: "invoice_prefix",
     invoiceTermsDays: "invoice_terms_days", gstRate: "gst_rate", invoiceFooter: "invoice_footer",
     bankDetails: "bank_details", xeroAccountCode: "xero_account_code", xeroTaxType: "xero_tax_type",
+    ndisRegistrationNumber: "ndis_registration_number",
     defaultGeofenceRequired: "default_geofence_required", defaultGeofenceRadiusM: "default_geofence_radius_m",
     enforceGeofenceOnEnd: "enforce_geofence_on_end", clockInEarlyMinutes: "clock_in_early_minutes",
     requireNoteOnEnd: "require_note_on_end", requireMfa: "require_mfa",
     minuteInterval: "minute_interval", showTypeTags: "show_type_tags",
     clockInNeedToKnow: "clock_in_need_to_know", matchDefault: "match_default", matchEditors: "match_editors",
+    staffShiftEdits: "staff_shift_edits", staffShiftCreate: "staff_shift_create", staffRequestMode: "staff_request_mode",
+    staffChooseService: "staff_choose_service", fundingCheck: "funding_check",
+    staffPastDays: "staff_past_days", emailNotices: "email_notices",
+    clientTypes: "client_types", jobTitles: "job_titles", advertAutoAssign: "advert_auto_assign",
+    // draftRostering is changed only through set_draft_rostering, which also publishes or holds back shifts
+    handbackEnabled: "handback_enabled", handbackHours: "handback_hours", handbackToBoard: "handback_to_board",
+    tripOdometerRequired: "trip_odometer_required", autoClockSleepover: "auto_clock_sleepover",
+    allowStaffOverlap: "allow_staff_overlap", officeShifts: "office_shifts", lowMarginPct: "low_margin_pct",
+    lossMarginPct: "loss_margin_pct", costingAccess: "costing_access",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;

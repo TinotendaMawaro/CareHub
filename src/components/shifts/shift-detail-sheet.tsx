@@ -3,8 +3,8 @@
 import { confirmDialog, promptDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
-  Hourglass, Megaphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
+  Ban, BriefcaseBusiness, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
+  FilePen, HeartHandshake, Hourglass, Megaphone, MonitorSmartphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,9 +21,15 @@ import { ProgressNote, ShiftAttachments, ShiftCharges, ShiftSignatures, ShiftTri
 import { ShiftClientBilling, UnfundedBanner, useShiftFunding } from "@/components/billing/shift-client-billing";
 import { MatchList, useMatch } from "@/components/matching/match-bits";
 import { OfferDialog, OpenShift } from "@/components/matching/offer";
+import { ShiftSplits } from "@/components/shifts/shift-splits";
+import { AdvertiseDialog, AdvertsPanel } from "@/components/shifts/advertise";
+import { PendingRequestBanner } from "@/components/shifts/shift-requests";
+import { AwakePanel, OverlapNote } from "@/components/shifts/shift-insights";
+import { FinancialsPanel } from "@/components/scheduling/costing-ui";
 import { useToast } from "@/hooks/use-toast";
 import { ShiftCare, ShiftFacility, ShiftForms } from "@/components/shifts/shift-care";
 import { useCatalog } from "@/hooks/use-catalog";
+import { useCaregivers } from "@/hooks/use-caregivers";
 import { useClients } from "@/hooks/use-clients";
 import { isBookable } from "@/lib/client-lifecycle";
 import { useOrganisation } from "@/hooks/use-organisation";
@@ -32,39 +38,24 @@ import { supabase } from "@/lib/supabase/client";
 import { subscribeToTable } from "@/lib/supabase/realtime";
 import { formatTime, formatWhen, isoToZonedInput, money, zonedToIso } from "@/lib/format";
 import { facilityApi } from "@/lib/facilities";
-import { NDIS_CANCEL_REASONS, parseRpcError, shiftRpc, type Scope } from "@/lib/shift-rpc";
+import { NDIS_CANCEL_REASONS, parseRpcError, shiftRpc, type FundingPosition, type Scope } from "@/lib/shift-rpc";
 import { resolveShiftType, readableOn } from "@/lib/shift-type";
 import { cn } from "@/lib/utils";
+import { SHIFT_ACTIONS } from "@/lib/activity";
+import { askConfirm } from "@/components/ui/ask";
 
 const selectCls =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 type Detail = any;
 
-const ACTIONS: Record<string, string> = {
-  shifts_created: "Shift created",
-  rescheduled: "Time changed",
-  shift_split: "Split",
-  shift_details_updated: "Setup changed",
-  shift_cancelled: "Cancelled",
-  shift_rebooked: "Rebooked",
-  shift_approved: "Approved",
-  shift_unapproved: "Approval removed",
-  shift_rejected: "Sent back to staff",
-  times_adjusted: "Recorded times corrected",
-  assigned: "Staff assigned",
-  unassigned: "Staff unassigned",
-  sms_sent: "SMS sent",
-  shift_confirmed: "Staff confirmed",
-  shift_declined: "Staff declined",
-  worker_times_set: "Staff times changed",
-  billing_changed: "Billing changed",
-  charge_added: "Charge added",
-  charge_removed: "Charge removed",
-  note_edited: "Progress note corrected",
-  shift_site_changed: "Facility changed",
-  shift_offered: "Offered to staff",
-  shift_offer_ended: "Stopped offering to staff",
+const BILLING_MODES = [
+  { id: "standard", icon: Receipt, title: "Worked and billed", body: "Staff work it and the client is billed." },
+  { id: "cover", icon: HeartHandshake, title: "Care cover", body: "Staff work it and are paid. Nobody is billed (the billing shift covers it)." },
+  { id: "billing", icon: Receipt, title: "Billing only", body: "The client is billed. Nobody works it." },
+] as const;
+const KIOSK_KIND: Record<string, string> = {
+  progress: "Progress", handover: "Handover", enquiry: "Enquiry", feedback: "Feedback", incident: "Incident", injury: "Injury",
 };
 const FIELD_LABELS: Record<string, string> = {
   shift_type_id: "type", bonus_amount: "bonus", planned_break_minutes: "break", break_paid: "break pay",
@@ -79,6 +70,7 @@ export default function ShiftDetailSheet({
   const { org } = useOrganisation();
   const { items } = useCatalog();
   const { clients } = useClients();
+  const { caregivers } = useCaregivers();
   const { types } = useShiftTypes();
   const [shift, setShift] = useState<Detail | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
@@ -90,6 +82,8 @@ export default function ShiftDetailSheet({
   const [splitItem, setSplitItem] = useState("");
   const [splitSleepover, setSplitSleepover] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [advertising, setAdvertising] = useState(false);
   const [copying, setCopying] = useState(false);
   // Bumped on every Copy so the dialog starts fresh, while staying mounted so closing it releases the page lock.
   const [copyKey, setCopyKey] = useState(0);
@@ -103,9 +97,10 @@ export default function ShiftDetailSheet({
   const [invoiceSent, setInvoiceSent] = useState(false);
   const [fundingKey, setFundingKey] = useState(0);
   const [editors, setEditors] = useState<Map<string, string>>(new Map());
+  const [planFunding, setPlanFunding] = useState<FundingPosition[] | null>(null);
   const formKeys = useRef<{ when?: string; edit?: string; setup?: string }>({});
   // Opening or closing the sheet discards unsaved edits. Declared before the loading effect so it runs first.
-  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); setAddingStaff(false); setScope("this"); }, [shiftId]);
+  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); setPlanFunding(null); setBillingOpen(false); setAddingStaff(false); setScope("this"); }, [shiftId]);
   const [offer, setOffer] = useState<string[] | null>(null);
   const [addingStaff, setAddingStaff] = useState(false);
   const [seriesRanges, setSeriesRanges] = useState<{ start: string; end: string }[] | null>(null);
@@ -185,6 +180,14 @@ export default function ShiftDetailSheet({
   }, [shiftId]);
   useEffect(() => { if (tab === "history") void loadHistory(); }, [tab, loadHistory]);
 
+  // Where each client's plan budget stands with this shift booked.
+  useEffect(() => {
+    if (!shift || tab !== "money") return;
+    let live = true;
+    shiftRpc.funding(shift.id).then((f) => live && setPlanFunding(f)).catch(() => live && setPlanFunding([]));
+    return () => { live = false; };
+  }, [shift, tab]);
+
   // Staff cost: actual pay once approved; otherwise an estimate from the scheduled hours less any unpaid break.
   useEffect(() => {
     if (!shift || shift.approved_at || tab !== "money") return;
@@ -215,11 +218,12 @@ export default function ShiftDetailSheet({
   const approved = !!shift?.approved_at;
   const cancelled = shift?.status === "Cancelled";
   const started = (shift?.shift_workers ?? []).some((w: any) => w.clock_in_time);
+  const office = shift?.kind === "office";
   const editable = shift && !approved && !started && !shift.deleted && !["Cancelled", "Completed"].includes(shift.status);
   const setupEditable = shift && !approved && !shift.deleted && !cancelled;
   const inSeries = !!shift?.series_id;
-  const revenue = useMemo(() => (shift?.shift_segments ?? []).reduce((a: number, s: any) => a + Number(s.bill_amount), 0), [shift]);
   const workerIds = (shift?.shift_workers ?? []).map((w: any) => w.caregiver_id);
+  const needsStaff = !!shift && workerIds.length < Number(shift.required_workers ?? 1);
   const clientIds = (shift?.shift_clients ?? []).map((c: any) => c.client_id);
   const type = shift ? resolveShiftType({ shiftTypeId: shift.shift_type_id, isSleepover: shift.is_sleepover }, types) : null;
   const tasks = useMemo(() => [...(shift?.shift_tasks ?? [])].sort((a: any, b: any) => a.sort - b.sort), [shift]);
@@ -227,13 +231,6 @@ export default function ShiftDetailSheet({
   const firstClient = shift?.shift_clients?.[0]?.clients;
   const clientNames = new Map<string, string>((shift?.shift_clients ?? []).map((c: any) => [c.client_id, `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim()]));
   const addressHint = (shift?.use_site_address !== false && shift?.sites?.address) || firstClient?.address || "";
-
-  const staffCost = (shift?.shift_workers ?? []).reduce(
-    (a: number, w: any) => a + (approved ? Number(w.pay_amount ?? 0) : payEstimate[w.caregiver_id] ?? 0), 0,
-  ) + Number(shift?.bonus_amount ?? 0) * Math.max(1, workerIds.length);
-  const billable = cancelled && shift?.cancelled_by === "provider" ? 0 : revenue + (cancelled ? 0 : chargesTotal);
-  const payable = cancelled && shift?.cancelled_by === "provider" ? 0 : staffCost;
-  const margin = billable - payable;
 
   // Matching looks at every shift the "apply to" choice covers, so a clash later in the series shows before assigning.
   useEffect(() => {
@@ -244,7 +241,7 @@ export default function ShiftDetailSheet({
     void q.order("start_time").limit(400).then(({ data }) => { if (live) setSeriesRanges((data ?? []).map((r) => ({ start: r.start_time, end: r.end_time }))); });
     return () => { live = false; };
   }, [shift?.series_id, shift?.start_time, scope]);
-  const matchInput = shift && editable && clientIds.length ? { clients: clientIds, ranges: seriesRanges?.length ? seriesRanges : [{ start: shift.start_time, end: shift.end_time }], shift: shift.id, site: shift.site_id } : null;
+  const matchInput = shift && editable && shift.billing !== "billing" && (clientIds.length || office) ? { clients: clientIds, ranges: seriesRanges?.length ? seriesRanges : [{ start: shift.start_time, end: shift.end_time }], shift: shift.id, site: shift.site_id } : null;
   const match = useMatch(matchInput);
   const matchKey = workerIds.join();
   const reloadMatch = match.reload;
@@ -311,6 +308,7 @@ export default function ShiftDetailSheet({
                       {type.name}
                     </span>
                   )}
+                  {office && <Badge variant="outline" className="gap-1 border-sky-300 text-sky-800 dark:text-sky-200"><BriefcaseBusiness className="h-3 w-3" />Office shift</Badge>}
                   <Badge variant="secondary">{shift.status}</Badge>
                   {approved && <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100" variant="secondary">Approved</Badge>}
                   {shift.approval_status === "rejected" && <Badge variant="destructive">Sent back</Badge>}
@@ -319,10 +317,13 @@ export default function ShiftDetailSheet({
                 </div>
                 <SheetTitle className="text-lg">{formatWhen(shift.start_time, tz)} - {formatTime(shift.end_time, tz)}</SheetTitle>
                 <SheetDescription>
-                  {shift.sites?.name ? `${shift.sites.name} | ` : ""}Ratio {shift.ratio}
-                  {shift.item_number ? ` | Cost code ${shift.item_number}` : shift.support_family ? ` | Family ${shift.support_family}` : ""}
+                  {office ? `${shift.sites?.name ? `${shift.sites.name} | ` : ""}Internal work. Not billed; staff are clocked in and out at the rostered times.` : <>{shift.sites?.name ? `${shift.sites.name} | ` : ""}Ratio {shift.ratio}
+                  {shift.item_number ? ` | Cost code ${shift.item_number}` : shift.support_family ? ` | Family ${shift.support_family}` : ""}</>}
                 </SheetDescription>
                 <div className="flex flex-wrap gap-2 pt-1">
+                  {editable && needsStaff && (
+                    <Button size="sm" onClick={() => setAdvertising(true)}><Megaphone className="mr-1.5 h-3.5 w-3.5" />Advertise</Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={() => { setCopyKey((k) => k + 1); setCopying(true); }}><Copy className="mr-1.5 h-3.5 w-3.5" />Copy</Button>
                   {cancelled && !approved && (
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Shift rebooked", () => shiftRpc.rebook(shift.id))}><RotateCcw className="mr-1.5 h-3.5 w-3.5" />Rebook</Button>
@@ -347,6 +348,54 @@ export default function ShiftDetailSheet({
                   )}
                 </div>
               </SheetHeader>
+
+              {shift.published === false ? (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-slate-400 bg-slate-50 p-3 text-sm dark:bg-slate-900/50"
+                  style={{ backgroundImage: "repeating-linear-gradient(135deg, transparent 0 8px, rgba(100,116,139,0.08) 8px 16px)" }}>
+                  <FilePen className="h-4 w-4 shrink-0 text-slate-600" />
+                  <span className="min-w-0 flex-1"><b>Draft.</b> Only the office can see it. Staff aren&apos;t told until you publish.</span>
+                  {!cancelled && (
+                    <Button size="sm" disabled={busy} onClick={() => run("Published. Staff on it have been told.", () => shiftRpc.publishRoster([shift.id]))}>
+                      <Megaphone className="mr-1.5 h-3.5 w-3.5" />Publish
+                    </Button>
+                  )}
+                </div>
+              ) : org.draftRostering && editable && new Date(shift.start_time).getTime() > Date.now() && (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />Published{shift.published_at ? ` ${formatWhen(shift.published_at, tz)}` : ""}. Staff can see it.
+                  <button type="button" className="ml-auto font-medium text-primary hover:underline disabled:opacity-50" disabled={busy}
+                    onClick={async () => (await confirmDialog({ title: "Take this shift back to draft?", description: "Staff on it are told it's being changed, and it disappears from their app until you publish again.", confirmLabel: "Back to draft" }))
+                      && run("Back to draft", () => shiftRpc.unpublishRoster([shift.id]))}>Back to draft</button>
+                </div>
+              )}
+
+              {office ? null : (shift.billing ?? "standard") === "standard" && !billingOpen ? (editable && !started && !cancelled && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Receipt className="h-3.5 w-3.5" />Worked and billed.
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={() => setBillingOpen(true)}>Change</button>
+                  <span className="hidden sm:inline">(care cover or billing only, for shared living and respite)</span></p>
+              )) : !cancelled && (
+                <div className={cn("rounded-xl border p-3", shift.billing === "billing" && "border-violet-200 bg-violet-50/60 dark:border-violet-900 dark:bg-violet-950/30")}>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">How it&apos;s billed</p>
+                  <div role="radiogroup" aria-label="How this shift is billed" className="grid gap-1.5 sm:grid-cols-3">
+                    {BILLING_MODES.map((m) => {
+                      const on = (shift.billing ?? "standard") === m.id;
+                      const blocked = m.id === "billing" && workerIds.length > 0;
+                      return (
+                        <button key={m.id} type="button" role="radio" aria-checked={on} disabled={!editable || started || busy || on || blocked}
+                          title={blocked ? "Take the staff off first: nobody works a billing shift" : undefined}
+                          onClick={() => run(m.id === "billing" ? "Now a billing shift" : m.id === "cover" ? "Now care cover (not billed)" : "Worked and billed", async () => {
+                            await shiftRpc.setBillingMode(await idsInScope(), m.id);
+                          })}
+                          className={cn("rounded-lg border p-2 text-left transition-colors disabled:cursor-default",
+                            on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/60 disabled:opacity-50")}>
+                          <span className="flex items-center gap-1.5 text-sm font-medium"><m.icon className="h-3.5 w-3.5 text-primary" />{m.title}</span>
+                          <span className="block text-[11px] leading-snug text-muted-foreground">{m.body}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {approved && (
                 <p className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100">
@@ -374,6 +423,11 @@ export default function ShiftDetailSheet({
               <UnfundedBanner rows={funding} names={clientNames} />
               {shift.pricing_warning && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">Pricing: {shift.pricing_warning}</p>}
               {shift.reject_reason && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">Sent back: {shift.reject_reason}</p>}
+              <PendingRequestBanner shiftId={shift.id} tz={tz} onDecided={() => { void load(); onChanged?.(); }} />
+              {!cancelled && workerIds.length > 0 && (
+                <OverlapNote shiftId={shift.id} start={shift.start_time} tz={tz} version={`${shift.start_time}|${shift.end_time}|${workerIds.join()}`}
+                  people={caregivers.map((c) => ({ id: c.id, name: c.name }))} />
+              )}
 
               <Tabs value={tab} onValueChange={setTab}>
                 <TabsList className="w-full">
@@ -416,7 +470,7 @@ export default function ShiftDetailSheet({
                     </section>
                   )}
 
-                  <section className="space-y-2">
+                  {!office && <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Clients</h3>
                     {(shift.shift_clients ?? []).map((c: any) => (
                       <div key={c.client_id} className="flex items-center justify-between text-sm">
@@ -435,8 +489,13 @@ export default function ShiftDetailSheet({
                         <Button size="sm" aria-label="Add client" disabled={!addClient || busy} onClick={() => run("Client added", async () => { await shiftRpc.addClient(shift.id, addClient, scope); setAddClient(""); })}><UserPlus className="h-4 w-4" /></Button>
                       </div>
                     )}
-                  </section>
+                  </section>}
 
+                  {shift.billing === "billing" ? (
+                    <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+                      Nobody works a billing shift. Staff are rostered on the house&apos;s care cover shifts, so their hours are paid without billing the client twice.
+                    </p>
+                  ) : (
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Staff ({workerIds.length} of {shift.required_workers ?? 1})</h3>
                     {(shift.shift_workers ?? []).map((w: any) => (
@@ -446,10 +505,20 @@ export default function ShiftDetailSheet({
                             {w.caregivers?.name} <span className="text-xs font-normal text-muted-foreground">{w.role}</span>
                             {w.confirmation === "pending" && <Badge variant="outline" className="h-5 gap-1 border-amber-300 px-1.5 text-[10px] text-amber-800"><Hourglass className="h-3 w-3" />Awaiting confirmation</Badge>}
                             {w.confirmation === "confirmed" && <Badge variant="outline" className="h-5 gap-1 border-emerald-300 px-1.5 text-[10px] text-emerald-700"><UserCheck className="h-3 w-3" />Confirmed</Badge>}
+                            {w.overtime && <Badge variant="outline" className="h-5 gap-1 border-purple-300 px-1.5 text-[10px] text-purple-800"><Timer className="h-3 w-3" />Overtime</Badge>}
                           </span>
+                          <span className="flex items-center">
+                          {!approved && !shift.deleted && !cancelled && (
+                            <Button size="sm" variant="ghost" className={cn("h-7 px-2 text-xs", w.overtime && "text-purple-700")} disabled={busy} aria-pressed={!!w.overtime}
+                              title="Pay this person's hours on this shift at the overtime rate"
+                              onClick={() => run(w.overtime ? "Overtime tag removed" : "Tagged as overtime", () => shiftRpc.setOvertime(shift.id, w.caregiver_id, !w.overtime))}>
+                              <Timer className="mr-1 h-3.5 w-3.5" />{w.overtime ? "Overtime on" : "Overtime"}
+                            </Button>
+                          )}
                           {editable && !w.clock_in_time && (
                             <Button size="icon" variant="ghost" aria-label={`Unassign ${w.caregivers?.name ?? "staff"}`} disabled={busy} onClick={() => run("Staff unassigned", () => shiftRpc.removeWorker(shift.id, w.caregiver_id, scope))}><UserMinus className="h-4 w-4" /></Button>
                           )}
+                          </span>
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {w.clock_in_time ? `In ${formatTime(w.clock_in_time, tz)}${w.clock_in_distance_m != null ? ` (${w.clock_in_distance_m} m from address)` : ""}` : "Not started"}
@@ -497,8 +566,30 @@ export default function ShiftDetailSheet({
                     {matchInput && workerIds.length === 0 && shift.shift_publish_state !== "offered" && new Date(shift.start_time) > new Date() && (
                       <Button size="sm" variant="outline" disabled={busy} onClick={() => void idsInScope().then(setOffer, (e) => toast({ title: "Could not do that", description: parseRpcError(e).message, variant: "destructive" }))}><Megaphone className="mr-1.5 h-4 w-4" />Offer to staff</Button>
                     )}
+                    {editable && needsStaff && <Button size="sm" variant="outline" disabled={busy} onClick={() => setAdvertising(true)}><UserPlus className="mr-1.5 h-4 w-4" />Advertise to people or teams</Button>}
+                    <AdvertsPanel shiftId={shift.id} editable={!!editable} needsStaff={needsStaff}
+                      onAssign={(id, name) => run(`${name} is on the shift`, () => shiftRpc.addWorker(shift.id, id, "this")).then(() => undefined)} />
+                    {org.handbackEnabled && editable && (
+                      <label className="flex items-start gap-2 border-t pt-3 text-sm">
+                        <Checkbox checked={shift.allow_handback !== false} disabled={busy} className="mt-0.5"
+                          onCheckedChange={(v) => run(v ? "Staff can hand this shift back" : "Hand-backs locked for this shift", async () => {
+                            const ids = await idsInScope();
+                            const { error } = await supabase.from("shifts").update({ allow_handback: !!v }).in("id", ids);
+                            if (error) throw error;
+                          })} />
+                        <span><b>Staff can hand this shift back</b>
+                          <span className="block text-xs text-muted-foreground">Up to {org.handbackHours} hours before it starts, with a reason. Untick for shifts that must not be dropped.</span></span>
+                      </label>
+                    )}
                     {offer && matchInput && <OfferDialog shiftIds={offer} match={matchInput} siteId={shift.site_id} onClose={() => setOffer(null)} onDone={() => { setOffer(null); void load(); onChanged?.(); }} />}
                   </section>
+                  )}
+
+                  {shift.is_sleepover && !office && !cancelled && (
+                    <AwakePanel shiftId={shift.id} start={shift.start_time} end={shift.end_time} tz={tz} editable={!approved && !shift.deleted}
+                      people={(shift.shift_workers ?? []).map((w: any) => ({ id: w.caregiver_id, name: w.caregivers?.name ?? "Staff" }))}
+                      items={items} onChanged={() => { void load(); onChanged?.(); }} />
+                  )}
 
                   <ShiftFacility
                     key={`${shift.id}|${shift.site_id}|${shift.use_site_address}`}
@@ -549,7 +640,7 @@ export default function ShiftDetailSheet({
                     )}
                   </section>
 
-                  {editable && (
+                  {editable && !office && (
                     <section className="space-y-2 rounded-md border p-3">
                       <h3 className="flex items-center gap-1 text-sm font-semibold"><Scissors className="h-4 w-4" />Split this shift</h3>
                       <p className="text-xs text-muted-foreground">
@@ -580,21 +671,24 @@ export default function ShiftDetailSheet({
                 </TabsContent>
 
                 <TabsContent value="money" className="space-y-4">
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    {[
-                      { label: "Billed", value: billable },
-                      { label: approved ? "Staff cost" : "Staff cost (est.)", value: payable },
-                      { label: "Margin", value: margin },
-                    ].map((m) => (
-                      <div key={m.label} className="rounded-xl border p-3">
-                        <p className="text-xs text-muted-foreground">{m.label}</p>
-                        <p className={cn("mt-1 text-lg font-semibold tabular-nums", m.label === "Margin" && margin < 0 && "text-destructive")}>{money(m.value)}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {billable > 0 && <p className="text-center text-xs text-muted-foreground">Margin {((margin / billable) * 100).toFixed(0)}% of the billed amount</p>}
+                  {planFunding && planFunding.some((f) => f.checked) && (
+                    <section aria-label="Plan funding" className="space-y-1 rounded-xl border p-3 text-sm">
+                      <h3 className="font-semibold">Plan funding</h3>
+                      {planFunding.filter((f) => f.checked).map((f) => {
+                        const c = (shift.shift_clients ?? []).find((x: any) => x.client_id === f.client_id)?.clients;
+                        return (
+                          <p key={f.client_id} className={cn(f.over && "text-destructive")}>
+                            {c ? `${c.first_name} ${c.last_name}` : "Client"}{f.category ? ` (${f.category})` : ""}: {money(f.remaining)} left before this shift, this shift about {money(f.estimate)}
+                            {f.over ? ". Goes over the plan budget." : "."}
+                          </p>
+                        );
+                      })}
+                    </section>
+                  )}
+                  <FinancialsPanel key={`${shift.id}|${shift.updated_at ?? ""}|${chargesTotal}`} shiftId={shift.id} date={isoToZonedInput(shift.start_time, tz).slice(0, 10)} />
                   {cancelled && <p className="rounded-md bg-muted p-2 text-xs">{shift.cancelled_by === "provider" ? "Cancelled by us, so nothing is billed or paid." : "Cancelled by the client, so it is still billed and paid."}</p>}
 
+                  {!office && <>
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Billing lines</h3>
                     {(shift.shift_segments ?? []).length === 0 && <p className="text-sm text-muted-foreground">Not priced yet. Set a support family or cost code.</p>}
@@ -607,6 +701,18 @@ export default function ShiftDetailSheet({
                   </section>
 
                   <ShiftClientBilling shiftId={shift.id} date={shift.date} rows={funding} names={clientNames} onSaved={() => { setFundingKey((k) => k + 1); void load(); onChanged?.(); }} />
+                  <ShiftSplits
+                    shiftId={shift.id}
+                    clients={(shift.shift_clients ?? []).map((c: any) => ({ id: c.client_id, name: `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim() }))}
+                    start={shift.start_time}
+                    end={shift.end_time}
+                    family={shift.support_family}
+                    tz={tz}
+                    step={org.minuteInterval}
+                    editable={!approved && !shift.deleted && !cancelled}
+                    sleepover={!!shift.is_sleepover}
+                    onChanged={() => void load()}
+                  />
 
                   <ShiftCharges
                     key={fundingKey}
@@ -616,10 +722,11 @@ export default function ShiftDetailSheet({
                     editable={!approved && !shift.deleted && !cancelled}
                     onTotal={setChargesTotal}
                   />
+                  </>}
 
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Staff pay</h3>
-                    {(shift.shift_workers ?? []).length === 0 && <p className="text-sm text-muted-foreground">No staff assigned.</p>}
+                    {(shift.shift_workers ?? []).length === 0 && <p className="text-sm text-muted-foreground">Unassigned.</p>}
                     {(shift.shift_workers ?? []).map((w: any) => (
                       <div key={w.caregiver_id} className="flex justify-between text-sm">
                         <span>{w.caregivers?.name}</span>
@@ -681,10 +788,15 @@ export default function ShiftDetailSheet({
                       return (
                         <li key={h.id} className="text-sm">
                           <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border bg-background" />
-                          <p className="flex items-center gap-1.5 font-medium"><History className="h-3.5 w-3.5 text-muted-foreground" />{ACTIONS[h.action] ?? h.action.replace(/_/g, " ")}</p>
+                          <p className="flex items-center gap-1.5 font-medium"><History className="h-3.5 w-3.5 text-muted-foreground" />{SHIFT_ACTIONS[h.action] ?? h.action.replace(/_/g, " ")}</p>
                           <p className="text-xs text-muted-foreground">{h.who} · {formatWhen(h.created_at, tz)}</p>
                           {fields && <p className="text-xs">Changed: {fields}</p>}
-                          {h.reason && <p className="text-xs">&ldquo;{h.reason}&rdquo;</p>}
+                          {h.action === "kiosk_note" && (
+                            <p className="flex items-center gap-1 text-xs font-medium">
+                              <MonitorSmartphone className="h-3 w-3" />{KIOSK_KIND[h.meta?.kind] ?? "Note"} by {h.meta?.author ?? "someone"}
+                            </p>
+                          )}
+                          {h.reason && <p className={cn("text-xs", h.action === "kiosk_note" && ["incident", "injury"].includes(h.meta?.kind) && "font-medium text-rose-700")}>&ldquo;{h.reason}&rdquo;</p>}
                         </li>
                       );
                     })}
@@ -730,6 +842,9 @@ export default function ShiftDetailSheet({
             if (n === 0) throw new Error("not_cancellable: this shift has started, finished or been approved");
           })}
         />
+      )}
+      {shift && (
+        <AdvertiseDialog open={advertising} onOpenChange={setAdvertising} shift={shift} tz={tz} typeName={type?.name} onSent={() => void loadHistory()} />
       )}
       {copyKey > 0 && copyDefaults && (
         <CreateShiftsDialog

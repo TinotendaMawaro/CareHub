@@ -16,7 +16,7 @@ import { plainError } from "@/lib/document-files";
 import { ymdIn } from "@/lib/documents";
 import { must } from "@/lib/facilities";
 import { money } from "@/lib/format";
-import { claimAdvice, parseClaims, type ClaimFile, type ClaimRow } from "@/lib/ndis-claims";
+import { claimAdvice, parseClaims, type ClaimFile, type ClaimRow } from "@/lib/ndis-results";
 import { supabase } from "@/lib/supabase/client";
 import type { Client, ParticipantPlan } from "@/lib/types";
 import { addDays } from "@/lib/week";
