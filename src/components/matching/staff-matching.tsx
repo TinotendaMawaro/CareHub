@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { useToast } from "@/hooks/use-toast";
 import { plainError } from "@/lib/document-files";
@@ -50,6 +51,8 @@ export function StaffMatching({ staffId, staffName }: { staffId: string; staffNa
   const today = ymdIn(new Date(), org.timezone);
   const [data, setData] = useState<{ quals: Qualification[]; rows: HeldRow[]; docs: StaffDoc[] } | null>(null);
   const [v, setV] = useState<StaffProfile & { place: string }>({ ...EMPTY, place: "" });
+  // Null until it has loaded, so saving can never blank it by accident.
+  const [about, setAbout] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<Qualification | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,7 +60,7 @@ export function StaffMatching({ staffId, staffName }: { staffId: string; staffNa
     try { const [s, h] = await Promise.all([matchApi.setup(), matchApi.held(staffId)]); setData({ quals: s.quals, ...h }); } catch (e) { setError(plainError(e)); }
   }, [staffId]);
   useEffect(() => { void loadHeld(); }, [loadHeld]);
-  useEffect(() => { matchApi.profile(staffId).then((p) => setV({ ...p, place: p.home_lat !== null && p.home_lng !== null ? `${p.home_lat}, ${p.home_lng}` : "" }), () => {}); }, [staffId]);
+  useEffect(() => { matchApi.profile(staffId).then((p) => setV({ ...p, place: p.home_lat !== null && p.home_lng !== null ? `${p.home_lat}, ${p.home_lng}` : "" }), () => {}); matchApi.about(staffId).then(setAbout, () => {}); }, [staffId]);
   if (error) return <Card className="p-6 text-sm text-muted-foreground">{error}</Card>;
   const place = parsePlace(v.place), badPlace = !!v.place.trim() && !place;
   return (
@@ -74,11 +77,11 @@ export function StaffMatching({ staffId, staffName }: { staffId: string; staffNa
         </CardContent>
       </Card>
       <Card>
-        <CardHeader><CardTitle>About {staffName}</CardTitle><CardDescription>Used only when a client has asked for it.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>About {staffName}</CardTitle><CardDescription>Gender, religion and location are used only for matching.</CardDescription></CardHeader>
         <CardContent>
           <form className="space-y-4" onSubmit={async (e) => {
             e.preventDefault(); setBusy(true);
-            try { await matchApi.saveProfile(staffId, { gender: v.gender?.trim() || null, religion: v.religion?.trim() || null, languages: v.languages, home_lat: place?.lat ?? null, home_lng: place?.lng ?? null }); toast({ title: "Saved" }); }
+            try { await matchApi.saveProfile(staffId, { gender: v.gender?.trim() || null, religion: v.religion?.trim() || null, languages: v.languages, home_lat: place?.lat ?? null, home_lng: place?.lng ?? null }); if (about !== null) await matchApi.saveAbout(staffId, about); toast({ title: "Saved" }); }
             catch (x) { toast({ title: "Could not save", description: plainError(x), variant: "destructive" }); }
             setBusy(false);
           }}>
@@ -88,6 +91,7 @@ export function StaffMatching({ staffId, staffName }: { staffId: string; staffNa
             <Tags id="sp-lang" label="Languages" value={v.languages} onChange={(languages) => setV({ ...v, languages })} suggest={LANGUAGES} />
             <div><Label htmlFor="sp-home">Home location</Label><Input id="sp-home" placeholder="-33.8688, 151.2093" value={v.place} aria-invalid={badPlace} onChange={(e) => setV({ ...v, place: e.target.value })} />
               <p className={cn("mt-1 text-xs", badPlace ? "text-destructive" : "text-muted-foreground")}>{badPlace ? "Enter two numbers with a comma between them." : "Right-click their suburb in Google Maps and copy the numbers. Used to work out distance."}</p></div>
+            {about !== null && <div><Label htmlFor="sp-about">Introduction for families</Label><Textarea id="sp-about" maxLength={600} rows={4} value={about} onChange={(e) => setAbout(e.target.value)} /><p className="mt-1 text-xs text-muted-foreground">Families of the clients they support see this in the app, with their photo, experience, skills and languages.</p></div>}
             <Button type="submit" disabled={busy || badPlace}>{busy ? "Saving..." : "Save"}</Button>
           </form>
         </CardContent>

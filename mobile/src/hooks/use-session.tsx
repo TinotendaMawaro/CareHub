@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { FamilyHome } from '@/lib/family';
 import { rpc, supabase } from '@/lib/supabase';
 
 export type Org = { name: string; logoUrl?: string; brandColor: string; accentColor: string; timezone: string; currency: string; clockInNeedToKnow?: boolean };
@@ -9,7 +10,9 @@ export type Me = { caregiverId: string; name: string; role: string };
 type Ctx = {
   session: Session | null;
   me: Me | null;
-  /** This app is for support workers; office roles are told to use the web dashboard. */
+  /** Set when a family member is signed in instead of staff. */
+  family: FamilyHome | null;
+  /** Neither staff nor family; office roles are told to use the web dashboard. */
   wrongRole: boolean;
   org: Org;
   onboarding: Onboarding | null;
@@ -24,7 +27,7 @@ type Ctx = {
 const DEFAULT_ORG: Org = { name: 'CareHub', brandColor: '#2563eb', accentColor: '#4DB6AC', timezone: 'Australia/Sydney', currency: 'AUD' };
 
 const SessionContext = createContext<Ctx>({
-  session: null, me: null, wrongRole: false, org: DEFAULT_ORG, onboarding: null, needsMfa: false, loading: true,
+  session: null, me: null, family: null, wrongRole: false, org: DEFAULT_ORG, onboarding: null, needsMfa: false, loading: true,
   refreshOnboarding: async () => {}, recheckMfa: async () => {}, signOut: async () => {},
 });
 
@@ -41,6 +44,8 @@ async function mfaPending(): Promise<boolean> {
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [me, setMe] = useState<Me | null>(null);
+  const [family, setFamily] = useState<FamilyHome | null>(null);
+  const familyOf = useRef<string | null>(null);
   const [wrongRole, setWrongRole] = useState(false);
   const [org, setOrg] = useState<Org>(DEFAULT_ORG);
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
@@ -73,7 +78,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const apply = useCallback(async (next: Session | null) => {
     setSession(next);
     if (!next) {
-      setMe(null); setOnboarding(null); setWrongRole(false); setNeedsMfa(false);
+      familyOf.current = null;
+      setMe(null); setFamily(null); setOnboarding(null); setWrongRole(false); setNeedsMfa(false);
       await loadOrg(false);
       setLoading(false);
       return;
@@ -84,6 +90,22 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       mfaPending(),
     ]);
     setNeedsMfa(pending);
+    // Family members have no staff profile. A database without the family portal answers with an error: treat that as not family.
+    let home: FamilyHome | null = null;
+    if (!profile) {
+      try { home = await rpc<FamilyHome | null>('portal_home'); }
+      // The session renews itself every hour; losing signal at that moment must not lock them out.
+      catch { if (familyOf.current === next.user.id) return; }
+    }
+    familyOf.current = home ? next.user.id : null;
+    setFamily(home);
+    if (home) {
+      setWrongRole(false); setMe(null); setOnboarding(null);
+      const o = home.org;
+      setOrg({ name: o.name ?? DEFAULT_ORG.name, logoUrl: o.logo_url ?? undefined, brandColor: o.brand_color ?? DEFAULT_ORG.brandColor, accentColor: o.accent_color ?? DEFAULT_ORG.accentColor, timezone: o.timezone ?? DEFAULT_ORG.timezone, currency: o.currency ?? DEFAULT_ORG.currency });
+      setLoading(false);
+      return;
+    }
     const ok = !!profile && profile.active !== false && profile.role === 'caregiver' && !!cg;
     setWrongRole(!ok);
     setMe(ok && cg ? { caregiverId: cg.id, name: cg.name, role: profile!.role } : null);
@@ -102,8 +124,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [apply]);
 
   const value = useMemo<Ctx>(
-    () => ({ session, me, wrongRole, org, onboarding, needsMfa, loading, refreshOnboarding, recheckMfa, signOut: async () => void (await supabase.auth.signOut()) }),
-    [session, me, wrongRole, org, onboarding, needsMfa, loading, refreshOnboarding, recheckMfa]
+    () => ({ session, me, family, wrongRole, org, onboarding, needsMfa, loading, refreshOnboarding, recheckMfa, signOut: async () => void (await supabase.auth.signOut()) }),
+    [session, me, family, wrongRole, org, onboarding, needsMfa, loading, refreshOnboarding, recheckMfa]
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

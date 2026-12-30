@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Banner, Button, Glass, Input, Label, Muted, Screen, colors } from '@/components/ui';
 import { useSession } from '@/hooks/use-session';
 import { supabase } from '@/lib/supabase';
+import { WEB_URL } from '@/lib/web-url';
 
 export default function SignIn() {
   const { org } = useSession();
@@ -36,7 +37,7 @@ export default function SignIn() {
                 </View>
               )}
               <Text style={{ fontSize: 28, fontWeight: '800', letterSpacing: -0.5, color: colors.text }}>{org.name}</Text>
-              <Muted>Sign in to see your shifts</Muted>
+              <Muted>Sign in to continue</Muted>
             </View>
             <Glass innerStyle={{ padding: 18, gap: 14 }} radius={24}>
             <View>
@@ -50,7 +51,8 @@ export default function SignIn() {
             {error && <Banner text={error} />}
             <Button title="Sign in" onPress={submit} loading={busy} disabled={!email || !password} />
             </Glass>
-            <Muted style={{ textAlign: 'center' }}>Forgot your password? Ask the office to reset it.</Muted>
+            <Text accessibilityRole="link" onPress={() => void Linking.openURL(`${WEB_URL}/family/forgot`)} style={{ textAlign: 'center', color: colors.text, fontWeight: '700', padding: 8 }}>Family: forgot your password?</Text>
+            <Muted style={{ textAlign: 'center' }}>Staff: ask the office to reset yours.</Muted>
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>

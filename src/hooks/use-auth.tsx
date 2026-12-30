@@ -159,7 +159,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
           <p className="text-sm text-muted-foreground">
             {role === "caregiver"
               ? "Staff use the CareHub mobile app to see shifts, start and end them, and write notes."
-              : "Your account has no CareHub role yet. Ask an administrator to set one up."}
+              : "This website is for the office. If you follow visits for someone you care about, sign in to the CareHub mobile app. If you work here, ask an administrator to give you a role."}
           </p>
           <button
             className="rounded-md border px-4 py-2 text-sm hover:bg-muted"

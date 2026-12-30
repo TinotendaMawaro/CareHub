@@ -9,9 +9,9 @@ export default function WrongRole() {
     <Screen>
       <SafeAreaView style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
         <View style={{ gap: 12 }}>
-          <H1>This app is for staff</H1>
+          <H1>No access yet</H1>
           <Muted>
-            Your account is not set up as staff for {org.name}. Office staff use the web dashboard. If you should have a staff account, ask the office.
+            This login is not set up in the app for {org.name}, or its access was turned off. Office staff use the web dashboard. If you should have access, call the office.
           </Muted>
           <Button title="Sign out" kind="outline" onPress={signOut} />
         </View>

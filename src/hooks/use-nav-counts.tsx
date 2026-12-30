@@ -13,11 +13,11 @@ export function useNavCounts() {
   const { user, isOffice } = useAuth();
   const { org } = useOrganisation();
   const timeZone = org.timezone;
-  const [counts, setCounts] = useState({ approvals: 0, incidents: 0, chat: 0, onboarding: 0, documents: 0, expiredStaff: 0, expiredClients: 0 });
+  const [counts, setCounts] = useState({ requests: 0, approvals: 0, incidents: 0, chat: 0, onboarding: 0, documents: 0, expiredStaff: 0, expiredClients: 0 });
 
   const load = useCallback(async () => {
     const head = { count: "exact" as const, head: true };
-    const [approvals, incidents, chat, onboarding, review, expired, archived] = await Promise.all([
+    const [approvals, incidents, chat, onboarding, review, expired, archived, requests] = await Promise.all([
       supabase.from("shifts").select("id", head).eq("deleted", false).eq("status", "Completed").is("approved_at", null),
       supabase.from("incidents").select("id", head).eq("status", "Reported"),
       supabase.from("chat_overview").select("unread"),
@@ -25,9 +25,11 @@ export function useNavCounts() {
       supabase.from("documents").select("id", head).eq("archived", false).eq("status", "pending_review"),
       supabase.from("documents").select("caregiver_id,client_id").eq("archived", false).neq("status", "rejected").lt("expiry_date", ymdIn(new Date(), timeZone)).limit(1000),
       archivedClientIds(),
+      supabase.from("service_requests").select("id", head).eq("state", "pending"),
     ]);
     const lapsed = expired.data ?? [];
     setCounts({
+      requests: requests.count ?? 0,
       approvals: approvals.count ?? 0,
       incidents: incidents.count ?? 0,
       chat: (chat.data ?? []).reduce((a: number, r: any) => a + Number(r.unread ?? 0), 0),
@@ -42,7 +44,7 @@ export function useNavCounts() {
   useEffect(() => {
     if (!user || !isOffice) return;
     void load();
-    const offs = ["shifts", "incidents", "chat_messages", "onboarding_tasks", "documents", "clients"].map((t) => subscribeToTable(t, () => void load()));
+    const offs = ["shifts", "incidents", "chat_messages", "onboarding_tasks", "documents", "clients", "service_requests"].map((t) => subscribeToTable(t, () => void load()));
     return () => offs.forEach((o) => o());
   }, [user, isOffice, load]);
 

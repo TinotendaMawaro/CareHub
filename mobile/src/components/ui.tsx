@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import {
-  ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View,
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { useSession } from '@/hooks/use-session';
@@ -136,6 +136,13 @@ export function Input(props: TextInputProps) {
       style={[s.input, focus && { borderColor: org.brandColor, backgroundColor: 'rgba(255,255,255,0.95)' }, props.multiline && { minHeight: 96, textAlignVertical: 'top' }, props.style]}
     />
   );
+}
+
+/** An on/off switch in the brand colour that stays visible when it is off. */
+export function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (on: boolean) => void }) {
+  const { org } = useSession();
+  const web = Platform.OS === 'web' ? { activeThumbColor: '#fff' } : null;
+  return <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: org.brandColor, false: '#94a3b8' }} thumbColor="#ffffff" {...web} />;
 }
 
 export function Pill({ text, tone = 'muted' }: { text: string; tone?: 'ok' | 'warn' | 'danger' | 'muted' | 'brand' }) {

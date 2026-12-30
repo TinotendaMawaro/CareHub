@@ -16,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
 import { ShiftSetupFields, setupFromShift, setupToDetails, type SetupValue } from "@/components/shifts/shift-setup-fields";
+import { FamilyFiles } from "@/components/family/family-files";
 import { ProgressNote, ShiftAttachments, ShiftCharges, ShiftSignatures, ShiftTrips, WorkerTimes } from "@/components/shifts/shift-extras";
 import { ShiftClientBilling, UnfundedBanner, useShiftFunding } from "@/components/billing/shift-client-billing";
 import { MatchList, useMatch } from "@/components/matching/match-bits";
@@ -525,6 +526,7 @@ export default function ShiftDetailSheet({
                       clientCount={clientIds.length}
                     />
                     <ShiftAttachments shiftId={shift.id} editable={!!setupEditable} />
+                    <FamilyFiles shiftId={shift.id} clientIds={clientIds} />
                     {setupEditable && (
                       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
                         {scopePicker}

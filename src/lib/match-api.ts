@@ -45,6 +45,8 @@ export const matchApi = {
   dropHeld: (staff: string, q: string) => must(supabase.from("staff_qualifications").delete().match({ caregiver_id: staff, qualification_id: q }).select("qualification_id")),
   profile: async (staff: string): Promise<StaffProfile> =>
     (await must<StaffProfile | null>(supabase.from("staff_match_profiles").select("gender,religion,languages,home_lat,home_lng").eq("caregiver_id", staff).maybeSingle())) ?? { gender: null, religion: null, languages: [], home_lat: null, home_lng: null },
+  about: async (staff: string) => (await must<{ about: string | null } | null>(supabase.from("caregivers").select("about").eq("id", staff).maybeSingle()))?.about ?? "",
+  saveAbout: (staff: string, about: string) => must(supabase.from("caregivers").update({ about: about.trim() || null }).eq("id", staff).select("id")),
   saveProfile: (staff: string, p: StaffProfile) => must(supabase.from("staff_match_profiles").upsert({ caregiver_id: staff, ...p }).select("caregiver_id")),
 
   client: async (id: string): Promise<ClientMatch> => {

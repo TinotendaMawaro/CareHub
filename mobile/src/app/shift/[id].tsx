@@ -6,6 +6,7 @@ import { Banner, Button, Card, H1, Input, Label, Muted, Pill, Screen, TypeTag, c
 import { DocRow } from '@/components/documents';
 import { ReadAndSignCard, fetchToSign, type ToSign } from '@/components/read-and-sign';
 import { CarePlanCard, FacilityFormsCard, InfoItem, NeedToKnowModal, fetchCare, infoSection, requiredLeft, type CarePlan, type InfoEntry, type SiteForm } from '@/components/shift-care';
+import { ShareWithFamily } from '@/components/share-with-family';
 import { ConfirmCard, InstructionsCard, SignOffCard, TripsCard, type Attachment } from '@/components/shift-extras';
 import { useSession } from '@/hooks/use-session';
 import { DOC_SELECT, type Doc } from '@/lib/documents';
@@ -351,6 +352,8 @@ export default function ShiftScreen() {
             onIncident={() => router.push({ pathname: '/incident/new', params: { shiftId: shift.id, clientId: c.id } })}
           />
         ))}
+
+        {started && !locked && <ShareWithFamily shiftId={shift.id} clients={clients} />}
 
         {started && !ended && (
           <Card>

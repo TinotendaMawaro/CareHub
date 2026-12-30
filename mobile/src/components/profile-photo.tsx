@@ -13,21 +13,22 @@ function initials(name: string | undefined) {
   return ((p[0]?.[0] ?? '?') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
 }
 
-/** The signed-in worker's photo with a camera button to change it. Shows on the web roster too. */
-export function ProfilePhoto({ name }: { name?: string }) {
+/** The signed-in person's photo with a camera button to change it. A worker's shows on the web roster too; family members pass where theirs is kept. */
+export function ProfilePhoto({ name, family }: { name?: string; family?: { url: string | null; save: (url: string) => Promise<unknown> } }) {
   const { session, org } = useSession();
   const uid = session?.user.id;
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(family?.url ?? null);
   const [busy, setBusy] = useState(false);
   const [broken, setBroken] = useState(false);
 
   const apply = useCallback((r: { data: { avatar_url: string | null } | null }) => setUrl(r.data?.avatar_url ?? null), []);
+  const isFamily = !!family;
   useEffect(() => {
-    if (!uid) return;
+    if (!uid || isFamily) return;
     let alive = true;
     void supabase.from('profiles').select('avatar_url').eq('id', uid).maybeSingle().then((r) => { if (alive) apply(r); });
     return () => { alive = false; };
-  }, [uid, apply]);
+  }, [uid, apply, isFamily]);
 
   async function pick(camera: boolean) {
     const perm = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -41,8 +42,11 @@ export function ProfilePhoto({ name }: { name?: string }) {
     try {
       const path = await uploadLocalFile('avatars', a.uri, 'avatar.jpg', a.mimeType ?? 'image/jpeg');
       const publicUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl;
-      const { error } = await supabase.from('profiles').update({ avatar_url: publicUrl }).eq('id', uid);
-      if (error) throw new Error(error.message);
+      if (family) await family.save(publicUrl);
+      else {
+        const { error } = await supabase.from('profiles').update({ avatar_url: publicUrl }).eq('id', uid);
+        if (error) throw new Error(error.message);
+      }
       const old = url ? /\/avatars\/(.+)$/.exec(url)?.[1] : null;
       if (old) void supabase.storage.from('avatars').remove([old]);
       setBroken(false);
@@ -55,7 +59,7 @@ export function ProfilePhoto({ name }: { name?: string }) {
   }
 
   function choose() {
-    Alert.alert('Profile photo', 'This photo is shown to the office and on your shifts.', [
+    Alert.alert('Profile photo', family ? 'The office can see this photo.' : 'This photo is shown to the office, on your shifts and to the families of clients you support.', [
       { text: 'Take photo', onPress: () => void pick(true) },
       { text: 'Choose from library', onPress: () => void pick(false) },
       { text: 'Cancel', style: 'cancel' },

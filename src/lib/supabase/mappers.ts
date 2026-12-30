@@ -807,6 +807,13 @@ export function mapParticipantPlan(r: any): ParticipantPlan {
     endDate: str(r.end_date),
     status: r.status ?? 'active',
     notes: r.notes ?? undefined,
+    planType: r.plan_type ?? null,
+    planNumber: r.plan_number ?? null,
+    firstStartDate: r.first_start_date ?? null,
+    nomineeName: r.nominee_name ?? null,
+    nomineeContact: r.nominee_contact ?? null,
+    consentOn: r.consent_on ?? null,
+    planGoals: r.plan_goals ?? [],
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
   };
@@ -921,6 +928,13 @@ export function toParticipantPlanRow(d: Partial<ParticipantPlan>): Record<string
   if (d.endDate !== undefined) row.end_date = d.endDate;
   if (d.status !== undefined) row.status = d.status;
   if (d.notes !== undefined) row.notes = d.notes || null;
+  if (d.planType !== undefined) row.plan_type = d.planType || null;
+  if (d.planNumber !== undefined) row.plan_number = d.planNumber || null;
+  if (d.firstStartDate !== undefined) row.first_start_date = d.firstStartDate || null;
+  if (d.nomineeName !== undefined) row.nominee_name = d.nomineeName || null;
+  if (d.nomineeContact !== undefined) row.nominee_contact = d.nomineeContact || null;
+  if (d.consentOn !== undefined) row.consent_on = d.consentOn || null;
+  if (d.planGoals !== undefined) row.plan_goals = d.planGoals;
   return row;
 }
 

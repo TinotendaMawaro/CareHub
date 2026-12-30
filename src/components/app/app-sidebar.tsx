@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BarChart3, Building2, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
   DollarSign, FileText, FileWarning, Files, FolderOpen, HeartHandshake, LayoutDashboard, LogOut, MessageSquare, Receipt,
-  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield, Sparkles, TrendingUp, ListChecks,
+  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield, Sparkles, TrendingUp, ListChecks, Inbox,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ import { useNavCounts } from "@/hooks/use-nav-counts";
 import { initials } from "@/lib/avatar";
 import { ROLE_LABEL } from "@/lib/roles";
 
-type CountKey = "approvals" | "incidents" | "chat" | "onboarding" | "documents" | "expiredStaff" | "expiredClients";
+type CountKey = "requests" | "approvals" | "incidents" | "chat" | "onboarding" | "documents" | "expiredStaff" | "expiredClients";
 type Leaf = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: CountKey; adminOnly?: boolean };
 type Section = { id: string; label: string; icon: React.ComponentType<{ className?: string }>; items: Leaf[] };
 
@@ -56,7 +56,10 @@ const SECTIONS: Section[] = [
   },
   {
     id: "communication", label: "Communication", icon: MessageSquare,
-    items: [{ href: "/dashboard/chat", label: "Chat", icon: MessageSquare, badge: "chat" }],
+    items: [
+      { href: "/dashboard/chat", label: "Chat", icon: MessageSquare, badge: "chat" },
+      { href: "/dashboard/requests", label: "Family requests", icon: Inbox, badge: "requests" },
+    ],
   },
   {
     id: "documentation", label: "Documentation", icon: FolderOpen,

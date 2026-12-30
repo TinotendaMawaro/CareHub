@@ -28,6 +28,8 @@ import { archiveClients, restoreClients } from "@/components/clients/client-acti
 import { ClientJourney, showDate } from "@/components/clients/client-journey";
 import { ClientStaffInfo } from "@/components/clients/client-staff-info";
 import { ClientStatusBadge } from "@/components/clients/client-status-badge";
+import { ClientFamily } from "@/components/family/client-family";
+import { NdisClaims, NdisPlan } from "@/components/clients/ndis-plan";
 import { ClientRisks } from "@/components/clients/client-risks";
 import { ClientMatching } from "@/components/matching/client-matching";
 import { CarePlans } from "@/components/care/care-plans";
@@ -45,7 +47,7 @@ import Link from "next/link";
 import { downloadCsv } from "@/lib/csv";
 import type { ParticipantPlan, PlanBudget, BudgetSummary, NewExpense, BudgetAdjustment } from "@/lib/types";
 
-const TABS = ["overview", "care", "risks", "matching", "communications", "documents", "billing", "plan", "schedule", "expenses", "ledger"];
+const TABS = ["overview", "care", "risks", "matching", "family", "communications", "documents", "billing", "plan", "schedule", "expenses", "ledger"];
 
 export default function ClientProfilePage() {
   const router = useRouter();
@@ -58,7 +60,7 @@ export default function ClientProfilePage() {
   const { org } = useOrganisation();
   const [statusOpen, setStatusOpen] = useState(false);
   const client = clients.find((c) => c.id === clientId);
-  const { plans, loading: plansLoading, createPlan } = useParticipantPlans(clientId);
+  const { plans, loading: plansLoading, createPlan, updatePlan } = useParticipantPlans(clientId);
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
   const { budgets, loading: budgetsLoading, upsertBudget } = usePlanBudgets(selectedPlanId);
   const { summary: budgetSummary, loading: summaryLoading } = useBudgetSummary(selectedPlanId);
@@ -160,6 +162,7 @@ export default function ClientProfilePage() {
           <TabsTrigger value="care">Care plans</TabsTrigger>
           <TabsTrigger value="risks">Risks</TabsTrigger>
           <TabsTrigger value="matching">Matching</TabsTrigger>
+          <TabsTrigger value="family">Family</TabsTrigger>
           <TabsTrigger value="communications">Communications</TabsTrigger>
           <TabsTrigger value="documents">Documents</TabsTrigger>
           <TabsTrigger value="billing">Billing and funds</TabsTrigger>
@@ -221,6 +224,10 @@ export default function ClientProfilePage() {
           <ClientMatching key={client.id} clientId={client.id} />
         </TabsContent>
 
+        <TabsContent value="family">
+          <ClientFamily key={client.id} clientId={client.id} clientName={client.firstName} />
+        </TabsContent>
+
         <TabsContent value="communications">
           <ClientMessages key={client.id} client={client} />
         </TabsContent>
@@ -236,32 +243,7 @@ export default function ClientProfilePage() {
         <TabsContent value="plan" className="space-y-4">
           {selectedPlan ? (
             <>
-              <Card>
-                <CardHeader>
-                  <CardTitle>Plan Header</CardTitle>
-                  <CardDescription>
-                    {selectedPlan.startDate} to {selectedPlan.endDate}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-4 md:grid-cols-2">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Management</p>
-                    <p className="font-medium">{selectedPlan.managementType}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Plan Manager</p>
-                    <p className="font-medium">{selectedPlan.planManagerName ?? "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">NDIS Number</p>
-                    <p className="font-medium">{selectedPlan.ndisNumber ?? "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Status</p>
-                    <Badge variant="outline">{selectedPlan.status}</Badge>
-                  </div>
-                </CardContent>
-              </Card>
+              <NdisPlan key={selectedPlan.id} client={client} plan={selectedPlan} onSave={(patch) => updatePlan(selectedPlan.id, patch)} />
 
               <Card>
                 <CardHeader>
@@ -316,6 +298,7 @@ export default function ClientProfilePage() {
               </CardHeader>
             </Card>
           )}
+          <NdisClaims key={client.id} clientId={client.id} />
         </TabsContent>
 
         <TabsContent value="schedule" className="space-y-4">

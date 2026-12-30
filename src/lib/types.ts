@@ -149,7 +149,7 @@ export type Notification = {
   id: string;
   title: string;
   message: string;
-  type: 'shift' | 'incident' | 'report' | 'note' | 'client_message';
+  type: 'shift' | 'incident' | 'report' | 'note' | 'client_message' | 'service_request';
   timestamp: Date;
   read: boolean;
   data?: any; // Additional data related to the notification
@@ -478,6 +478,14 @@ export type ParticipantPlan = {
   endDate: string;
   status: 'draft' | 'active' | 'ended';
   notes?: string;
+  /** PACE plans run for life; SAP plans have a number. */
+  planType?: 'pace' | 'sap' | null;
+  planNumber?: string | null;
+  firstStartDate?: string | null;
+  nomineeName?: string | null;
+  nomineeContact?: string | null;
+  consentOn?: string | null;
+  planGoals?: { term: 'short' | 'long' | 'active'; text: string }[];
   createdAt: Date;
   updatedAt: Date;
 };

@@ -46,6 +46,8 @@ export function NotificationDropdown({
         return '📊';
       case 'client_message':
         return '💬';
+      case 'service_request':
+        return '🙋';
       default:
         return '🔔';
     }
@@ -112,6 +114,9 @@ export function NotificationDropdown({
                   if (notification.type === "client_message" && notification.data?.client_id) {
                     setIsOpen(false);
                     router.push(`/dashboard/clients/${notification.data.client_id}?tab=communications`);
+                  } else if (notification.type === "service_request") {
+                    setIsOpen(false);
+                    router.push("/dashboard/requests");
                   }
                 }}
               >

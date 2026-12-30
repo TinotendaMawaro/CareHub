@@ -94,12 +94,13 @@ export function useParticipantPlans(clientId?: string) {
   };
 
   const updatePlan = async (id: string, patch: Partial<ParticipantPlan>) => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("participant_plans")
       .update(toParticipantPlanRow(patch))
       .eq("id", id)
       .select("*")
       .single();
+    if (error) throw new Error(error.message);
     if (data) {
       setPlans((prev) => prev.map((p) => (p.id === id ? mapParticipantPlan(data) : p)));
     }

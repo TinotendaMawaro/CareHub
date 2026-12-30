@@ -27,6 +27,8 @@ export const PERMISSIONS: { area: string; action: string; roles: AppRole[] }[] =
   { area: "Shifts", action: "See own shifts, start and end them with GPS", roles: ["caregiver"] },
   { area: "Shifts", action: "Set up support needs and qualifications for matching (office too, if allowed in settings)", roles: ["admin"] },
   { area: "Clients", action: "Add and edit clients and their teams", roles: ["admin", "manager", "office"] },
+  { area: "Clients", action: "Invite family members, choose what they see and answer their requests", roles: ["admin", "manager", "office"] },
+  { area: "Clients", action: "Share visit photos and files with a client's family", roles: ["admin", "manager", "office", "caregiver"] },
   { area: "Clients", action: "Read care details of clients they support", roles: ["caregiver"] },
   { area: "Staff", action: "Add staff and office users", roles: ["admin", "manager", "office"] },
   { area: "Staff", action: "Create administrators and managers, change roles", roles: ["admin"] },
@@ -35,6 +37,7 @@ export const PERMISSIONS: { area: string; action: string; roles: AppRole[] }[] =
   { area: "Documents", action: "Upload own documents for review", roles: ["caregiver"] },
   { area: "Notes & incidents", action: "Write shift notes and report incidents", roles: ["admin", "manager", "office", "caregiver"] },
   { area: "Finance", action: "Timesheets, invoices and Xero export", roles: ["admin", "manager", "office"] },
+  { area: "Finance", action: "Import NDIS payment results", roles: ["admin", "manager", "office"] },
   { area: "Finance", action: "Edit prices, cost codes and pay rates", roles: ["admin"] },
   { area: "Settings", action: "Organisation, branding, security and terms", roles: ["admin"] },
 ];

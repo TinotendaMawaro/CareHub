@@ -40,8 +40,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Attach photos to incident reports and onboarding documents.",
-          "cameraPermission": "Take photos for incident reports and onboarding documents."
+          "photosPermission": "Attach photos to incident reports and onboarding documents, and share photos of a visit with a client's family.",
+          "cameraPermission": "Take photos for incident reports, onboarding documents and a client's family."
         }
       ]
     ],

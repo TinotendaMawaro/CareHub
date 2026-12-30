@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, Image, ScrollView, Text, View } from 'react-native';
+import { AboutMe } from '@/components/about-me';
 import { ProfilePhoto } from '@/components/profile-photo';
 import { TwoFactorCard } from '@/components/two-factor-card';
 import { fetchToSign } from '@/components/read-and-sign';
@@ -87,6 +88,8 @@ export default function Profile() {
         {docAlert > 0 && <Banner tone="warn" text={`${docAlert} of your documents ${docAlert === 1 ? 'has expired or expires' : 'have expired or expire'} soon. Upload a renewed copy.`} />}
         {toSign > 0 && <Banner tone="warn" text={`${toSign} client document${toSign === 1 ? '' : 's'} to read and sign.`} />}
         <Button title="My documents" kind={docAlert + toSign > 0 ? 'primary' : 'outline'} onPress={() => router.push('/documents')} />
+
+        {caregiverId && <AboutMe caregiverId={caregiverId} />}
 
         <Card>
           <Label>Notifications</Label>
