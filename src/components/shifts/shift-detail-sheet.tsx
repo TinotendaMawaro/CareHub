@@ -4,9 +4,8 @@ import { confirmDialog, promptDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
-  Hourglass, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
+  Hourglass, Megaphone, Scissors, Sparkles, Timer, Trash2, UserCheck, UserMinus, UserPlus, X,
 } from "lucide-react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,12 +18,13 @@ import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
 import { ShiftSetupFields, setupFromShift, setupToDetails, type SetupValue } from "@/components/shifts/shift-setup-fields";
 import { ProgressNote, ShiftAttachments, ShiftCharges, ShiftSignatures, ShiftTrips, WorkerTimes } from "@/components/shifts/shift-extras";
 import { ShiftClientBilling, UnfundedBanner, useShiftFunding } from "@/components/billing/shift-client-billing";
+import { MatchList, useMatch } from "@/components/matching/match-bits";
+import { OfferDialog, OpenShift } from "@/components/matching/offer";
 import { useToast } from "@/hooks/use-toast";
 import { ShiftCare, ShiftFacility, ShiftForms } from "@/components/shifts/shift-care";
 import { useCatalog } from "@/hooks/use-catalog";
 import { useClients } from "@/hooks/use-clients";
 import { isBookable } from "@/lib/client-lifecycle";
-import { useCaregivers } from "@/hooks/use-caregivers";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { useShiftTypes } from "@/hooks/use-shift-types";
 import { supabase } from "@/lib/supabase/client";
@@ -33,8 +33,6 @@ import { formatTime, formatWhen, isoToZonedInput, money, zonedToIso } from "@/li
 import { facilityApi } from "@/lib/facilities";
 import { NDIS_CANCEL_REASONS, parseRpcError, shiftRpc, type Scope } from "@/lib/shift-rpc";
 import { resolveShiftType, readableOn } from "@/lib/shift-type";
-import { findWorkerSuggestions, type WorkerSuggestion } from "@/lib/shiftApi";
-import { initials } from "@/lib/avatar";
 import { cn } from "@/lib/utils";
 
 const selectCls =
@@ -64,6 +62,8 @@ const ACTIONS: Record<string, string> = {
   charge_removed: "Charge removed",
   note_edited: "Progress note corrected",
   shift_site_changed: "Facility changed",
+  shift_offered: "Offered to staff",
+  shift_offer_ended: "Stopped offering to staff",
 };
 const FIELD_LABELS: Record<string, string> = {
   shift_type_id: "type", bonus_amount: "bonus", planned_break_minutes: "break", break_paid: "break pay",
@@ -78,13 +78,11 @@ export default function ShiftDetailSheet({
   const { org } = useOrganisation();
   const { items } = useCatalog();
   const { clients } = useClients();
-  const { caregivers } = useCaregivers();
   const { types } = useShiftTypes();
   const [shift, setShift] = useState<Detail | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("details");
-  const [addWorker, setAddWorker] = useState("");
   const [addClient, setAddClient] = useState("");
   const [scope, setScope] = useState<Scope>("this");
   const [splitTime, setSplitTime] = useState("");
@@ -106,8 +104,10 @@ export default function ShiftDetailSheet({
   const [editors, setEditors] = useState<Map<string, string>>(new Map());
   const formKeys = useRef<{ when?: string; edit?: string; setup?: string }>({});
   // Opening or closing the sheet discards unsaved edits. Declared before the loading effect so it runs first.
-  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); }, [shiftId]);
-  const [suggested, setSuggested] = useState<WorkerSuggestion[] | null>(null);
+  useEffect(() => { formKeys.current = {}; setTab("details"); setHistory(null); setSetupDirty(false); setPayEstimate({}); setChargesTotal(0); setAddingStaff(false); setScope("this"); }, [shiftId]);
+  const [offer, setOffer] = useState<string[] | null>(null);
+  const [addingStaff, setAddingStaff] = useState(false);
+  const [seriesRanges, setSeriesRanges] = useState<{ start: string; end: string }[] | null>(null);
 
   const tz = org.timezone;
   const step = org.minuteInterval * 60;
@@ -158,11 +158,6 @@ export default function ShiftDetailSheet({
         formKeys.current.setup = setupKey;
         setSetup(fresh);
         setSetupDirty(false);
-      }
-      if (!s.data.approved_at && !s.data.deleted && s.data.status !== "Cancelled") {
-        findWorkerSuggestions({ id: s.data.id }, [], 5).then(setSuggested).catch(() => setSuggested([]));
-      } else {
-        setSuggested([]);
       }
     }
   }, [shiftId, tz, toast]);
@@ -238,6 +233,22 @@ export default function ShiftDetailSheet({
   const billable = cancelled && shift?.cancelled_by === "provider" ? 0 : revenue + (cancelled ? 0 : chargesTotal);
   const payable = cancelled && shift?.cancelled_by === "provider" ? 0 : staffCost;
   const margin = billable - payable;
+
+  // Matching looks at every shift the "apply to" choice covers, so a clash later in the series shows before assigning.
+  useEffect(() => {
+    if (!shift?.series_id || scope === "this") { setSeriesRanges(null); return; }
+    let live = true;
+    let q = supabase.from("shifts").select("start_time,end_time").eq("series_id", shift.series_id).eq("deleted", false).is("approved_at", null).neq("status", "Cancelled");
+    if (scope === "following") q = q.gte("start_time", shift.start_time);
+    void q.order("start_time").limit(400).then(({ data }) => { if (live) setSeriesRanges((data ?? []).map((r) => ({ start: r.start_time, end: r.end_time }))); });
+    return () => { live = false; };
+  }, [shift?.series_id, shift?.start_time, scope]);
+  const matchInput = shift && editable && clientIds.length ? { clients: clientIds, ranges: seriesRanges?.length ? seriesRanges : [{ start: shift.start_time, end: shift.end_time }], shift: shift.id, site: shift.site_id } : null;
+  const match = useMatch(matchInput);
+  const matchKey = workerIds.join();
+  const reloadMatch = match.reload;
+  useEffect(() => { reloadMatch(); /* people already on the shift drop off the list */ // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchKey]);
 
   /** Shifts the "apply to" choice covers, for changes made outside the reschedule/split RPCs. */
   async function idsInScope(): Promise<string[]> {
@@ -468,42 +479,24 @@ export default function ShiftDetailSheet({
                         )}
                       </div>
                     ))}
-                    {editable && suggested && suggested.length > 0 && (
-                      <div className="space-y-1.5 rounded-xl border border-primary/20 bg-primary/5 p-3">
-                        <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkles className="h-3.5 w-3.5" />Suggested staff</p>
-                        {suggested.map((sg) => (
-                          <div key={sg.caregiverId} className="flex items-center gap-2 rounded-lg bg-card p-2 shadow-sm">
-                            <Avatar className="h-8 w-8">
-                              {sg.avatarUrl && <AvatarImage src={sg.avatarUrl} alt="" className="object-cover" />}
-                              <AvatarFallback className="text-xs">{initials(sg.name)}</AvatarFallback>
-                            </Avatar>
-                            <div className="min-w-0 flex-1">
-                              <p className="flex items-center gap-1.5 truncate text-sm font-medium">
-                                {sg.name}
-                                {sg.onTeam && <Badge className="h-5 bg-emerald-100 px-1.5 text-[10px] text-emerald-800 hover:bg-emerald-100">Team</Badge>}
-                              </p>
-                              <p className="truncate text-xs text-muted-foreground">{sg.reasons.join(" · ")}</p>
-                            </div>
-                            <Button size="sm" variant="outline" className="h-8 shrink-0" disabled={busy}
-                              onClick={() => run(`${sg.name} assigned`, () => shiftRpc.addWorker(shift.id, sg.caregiverId, scope))}>
-                              <UserPlus className="mr-1 h-3.5 w-3.5" />Assign
-                            </Button>
-                          </div>
-                        ))}
+                    {matchInput && (
+                      <OpenShift shiftId={shift.id} offered={shift.shift_publish_state === "offered" && workerIds.length === 0} match={{ ...matchInput, ranges: [{ start: shift.start_time, end: shift.end_time }] }} siteId={shift.site_id} tz={tz} onChanged={() => { void load(); onChanged?.(); }} />
+                    )}
+                    {matchInput && workerIds.length > 0 && !addingStaff && <Button size="sm" variant="outline" onClick={() => setAddingStaff(true)}><UserPlus className="mr-1.5 h-4 w-4" />Add another person</Button>}
+                    {matchInput && (workerIds.length === 0 || addingStaff) && (
+                      <div className="space-y-2 rounded-xl border bg-muted/30 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="flex items-center gap-1.5 text-sm font-semibold"><Sparkles className="h-4 w-4 text-primary" />Best matches</p>
+                          {scopePicker}
+                        </div>
+                        <MatchList list={match.list} error={match.error} total={matchInput.ranges.length} busy={busy} search
+                          onPick={(m) => void run(`${m.name} assigned`, async () => { await shiftRpc.addWorker(shift.id, m.caregiver_id, scope); setAddingStaff(false); })} />
                       </div>
                     )}
-                    {editable && (
-                      <div className="flex gap-2">
-                        <select aria-label="Assign staff" className={selectCls} value={addWorker} onChange={(e) => setAddWorker(e.target.value)}>
-                          <option value="">Assign someone else</option>
-                          {caregivers.filter((c) => !workerIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-                        <Button size="sm" aria-label="Assign" disabled={!addWorker || busy} onClick={() => run("Staff assigned", async () => { await shiftRpc.addWorker(shift.id, addWorker, scope); setAddWorker(""); })}><UserPlus className="h-4 w-4" /></Button>
-                      </div>
+                    {matchInput && workerIds.length === 0 && shift.shift_publish_state !== "offered" && new Date(shift.start_time) > new Date() && (
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void idsInScope().then(setOffer, (e) => toast({ title: "Could not do that", description: parseRpcError(e).message, variant: "destructive" }))}><Megaphone className="mr-1.5 h-4 w-4" />Offer to staff</Button>
                     )}
-                    {editable && workerIds.length === 0 && (
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Offered to the team", () => shiftRpc.publish(shift.id))}>Offer to staff</Button>
-                    )}
+                    {offer && matchInput && <OfferDialog shiftIds={offer} match={matchInput} siteId={shift.site_id} onClose={() => setOffer(null)} onDone={() => { setOffer(null); void load(); onChanged?.(); }} />}
                   </section>
 
                   <ShiftFacility

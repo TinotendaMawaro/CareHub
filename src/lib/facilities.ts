@@ -3,7 +3,7 @@ import { FACILITY_KINDS, type Facility, type FormQuestion } from "./facility-rul
 
 export * from "./facility-rules";
 
-const NEEDS_UPDATE = "The database needs the facilities and care plans update before this will work.";
+const NEEDS_UPDATE = "The database needs its latest update before this will work.";
 const MISSING = new Set(["PGRST202", "PGRST205", "PGRST204", "42P01", "42703"]);
 /** Runs a query and throws its error in words people can use. */
 export async function must<T>(q: PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>): Promise<T> {

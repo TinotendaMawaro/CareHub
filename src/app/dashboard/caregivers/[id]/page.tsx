@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -21,10 +21,16 @@ import { mapTimesheetTotal } from "@/lib/supabase/mappers";
 import { useShifts } from "@/hooks/use-shifts";
 import ShiftTable from "@/components/scheduling/ShiftTable";
 import { useAuth } from "@/hooks/use-auth";
+import { StaffMatching } from "@/components/matching/staff-matching";
 import { ArrowLeft, CalendarDays } from "lucide-react";
 import Link from "next/link";
 
+const TABS = ["timesheets", "schedule", "matching", "details"];
+
 export default function CaregiverProfilePage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const asked = useSearchParams().get("tab") ?? "";
   const params = useParams();
   const caregiverId = params.id as string;
   const { caregivers } = useCaregivers();
@@ -79,10 +85,11 @@ export default function CaregiverProfilePage() {
         </div>
       </div>
 
-      <Tabs defaultValue="timesheets" className="space-y-4">
+      <Tabs value={TABS.includes(asked) ? asked : "timesheets"} onValueChange={(v) => router.replace(`${pathname}?tab=${v}`, { scroll: false })} className="space-y-4">
         <TabsList>
           <TabsTrigger value="timesheets">Timesheets</TabsTrigger>
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
+          <TabsTrigger value="matching">Matching</TabsTrigger>
           <TabsTrigger value="details">Details</TabsTrigger>
         </TabsList>
 
@@ -158,6 +165,10 @@ export default function CaregiverProfilePage() {
               <ShiftTable shifts={caregiverShifts} caregivers={allCaregivers} />
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="matching">
+          <StaffMatching key={caregiver.id} staffId={caregiver.id} staffName={caregiver.name} />
         </TabsContent>
 
         <TabsContent value="details" className="space-y-4">

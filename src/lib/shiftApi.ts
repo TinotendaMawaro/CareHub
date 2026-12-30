@@ -303,42 +303,10 @@ export async function findWorkerSuggestions(
   }));
 }
 
-export async function publishShift(shiftId: string, adminId: string): Promise<boolean> {
-  const { error: shiftErr } = await supabase
-    .from('shifts')
-    .update({ shift_publish_state: 'offered' })
-    .eq('id', shiftId)
-    .eq('status', 'Scheduled')
-    .is('caregiver_id', null);
-
-  if (shiftErr) return false;
-
-  try {
-    await supabase.from('shift_offers').insert({
-      shift_id: shiftId,
-      offered_by: adminId,
-      state: 'offered',
-      offered_at: new Date().toISOString(),
-    });
-  } catch {
-    console.info('[shiftApi] shift_offers table not yet available — offer state stored on shift only.');
-  }
-
-  try {
-    await supabase.from('notifications').insert({
-      user_id: adminId,
-      title: 'Shift published',
-      message: `Unassigned shift ${shiftId} is now offered to workers.`,
-      type: 'shift',
-      read: false,
-      data: { shiftId, state: 'offered' },
-      timestamp: new Date().toISOString(),
-    });
-  } catch {
-    console.info('[shiftApi] notifications insert skipped (table may not exist).');
-  }
-
-  return true;
+/** Offers an unassigned shift using the organisation's usual rules, and tells the staff who qualify. */
+export async function publishShift(shiftId: string): Promise<boolean> {
+  const { error } = await supabase.rpc('publish_shift', { p_shift: shiftId });
+  return !error;
 }
 
 export async function sendSmsToWorker(caregiverId: string, message: string): Promise<boolean> {

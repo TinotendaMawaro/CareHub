@@ -546,6 +546,9 @@ export type Organisation = {
   requireMfa: boolean;
   minuteInterval: 1 | 5 | 15;
   showTypeTags: boolean;
+  /** Who qualifies for an open shift unless the shift says otherwise, and who may change the matching setup. */
+  matchDefault: "strict" | "partial" | "none";
+  matchEditors: "admin" | "office";
   /** Staff read the need-to-know information before each shift starts. */
   clockInNeedToKnow: boolean;
 };

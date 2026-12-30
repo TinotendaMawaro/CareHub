@@ -28,6 +28,8 @@ import { archiveClients, restoreClients } from "@/components/clients/client-acti
 import { ClientJourney, showDate } from "@/components/clients/client-journey";
 import { ClientStaffInfo } from "@/components/clients/client-staff-info";
 import { ClientStatusBadge } from "@/components/clients/client-status-badge";
+import { ClientRisks } from "@/components/clients/client-risks";
+import { ClientMatching } from "@/components/matching/client-matching";
 import { CarePlans } from "@/components/care/care-plans";
 import { ClientMessages } from "@/components/messages/client-messages";
 import { ClientFunds } from "@/components/billing/client-funds";
@@ -43,7 +45,7 @@ import Link from "next/link";
 import { downloadCsv } from "@/lib/csv";
 import type { ParticipantPlan, PlanBudget, BudgetSummary, NewExpense, BudgetAdjustment } from "@/lib/types";
 
-const TABS = ["overview", "care", "communications", "documents", "billing", "plan", "schedule", "expenses", "ledger"];
+const TABS = ["overview", "care", "risks", "matching", "communications", "documents", "billing", "plan", "schedule", "expenses", "ledger"];
 
 export default function ClientProfilePage() {
   const router = useRouter();
@@ -156,6 +158,8 @@ export default function ClientProfilePage() {
         <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="care">Care plans</TabsTrigger>
+          <TabsTrigger value="risks">Risks</TabsTrigger>
+          <TabsTrigger value="matching">Matching</TabsTrigger>
           <TabsTrigger value="communications">Communications</TabsTrigger>
           <TabsTrigger value="documents">Documents</TabsTrigger>
           <TabsTrigger value="billing">Billing and funds</TabsTrigger>
@@ -207,6 +211,14 @@ export default function ClientProfilePage() {
 
         <TabsContent value="care">
           <CarePlans key={client.id} clientId={client.id} clientName={client.fullName} />
+        </TabsContent>
+
+        <TabsContent value="risks">
+          <ClientRisks key={client.id} clientId={client.id} clientName={client.fullName} />
+        </TabsContent>
+
+        <TabsContent value="matching">
+          <ClientMatching key={client.id} clientId={client.id} />
         </TabsContent>
 
         <TabsContent value="communications">

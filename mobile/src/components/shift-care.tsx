@@ -61,7 +61,8 @@ export function NeedToKnowModal({ briefs, visible, busy, error, onRead, onClose 
 
 type Entry = { id?: string; outcome: 'done' | 'not_done' | null; progress?: number | null; note: string | null; at: string; by: string | null };
 type CareTask = { id: string; name: string; description: string | null; times: string[]; mandatory: boolean; allow_multiple: boolean; goal: string; colour: string; entries: Entry[] };
-type CareGoal = { id: string; name: string; description: string | null; colour: string; tracking: 'none' | 'percent' | 'per_shift'; comment_required: boolean; progress: number; focus: string; entry: Entry | null };
+type Strategy = { id: string; name: string; description: string | null; entry: { rating: number; note: string | null; at: string; by: string | null } | null };
+type CareGoal = { id: string; name: string; description: string | null; colour: string; tracking: 'none' | 'percent' | 'per_shift'; comment_required: boolean; progress: number; focus: string; entry: Entry | null; strategies?: Strategy[] };
 export type CarePlan = { client_id: string; plan_id: string; title: string; tasks: CareTask[]; goals: CareGoal[] };
 
 type Question = { key: string; label: string; type: 'text' | 'yes_no' | 'number' | 'choice'; required: boolean; options?: string[] };
@@ -85,13 +86,13 @@ const Choice = ({ label, on, onPress, disabled }: { label: string; on: boolean; 
 );
 
 export function CarePlanCard({ shiftId, plan, clientName, canRecord, onChanged }: { shiftId: string; plan: CarePlan; clientName: string; canRecord: boolean; onChanged: () => Promise<void> }) {
-  const goals = plan.goals.filter((g) => g.tracking !== 'none');
+  const goals = plan.goals.filter((g) => g.tracking !== 'none' || !!g.strategies?.length);
   const [open, setOpen] = useState(false);
   const done = plan.tasks.filter((t) => t.entries.length > 0).length;
   if (!plan.tasks.length && !plan.goals.length) return null;
   return (
     <Card>
-      <Label>{clientName}&apos;s care plan</Label>
+      <Label>{clientName === 'the client' ? 'Care plan' : `${clientName}'s care plan`}</Label>
       {plan.tasks.length > 0 && <Muted>{done} of {plan.tasks.length} task{plan.tasks.length === 1 ? '' : 's'} recorded</Muted>}
       {plan.tasks.map((t) => <TaskRow key={t.id} shiftId={shiftId} task={t} canRecord={canRecord} onChanged={onChanged} />)}
       {goals.length > 0 && <View style={{ marginTop: 8 }}><Label>Goal progress</Label></View>}
@@ -183,7 +184,7 @@ function GoalRow({ shiftId, goal: g, canRecord, onChanged }: { shiftId: string; 
         <View accessibilityLabel={`${g.progress} percent`} style={{ height: 8, borderRadius: 4, backgroundColor: 'rgba(15,23,42,0.1)', overflow: 'hidden' }}><View style={{ width: `${g.progress}%`, height: 8, backgroundColor: g.colour }} /></View>
       )}
       {g.entry && !editing && <Text style={{ color: colors.text }}>{result} at {formatTime(g.entry.at, org.timezone)}{g.entry.note ? `: ${g.entry.note}` : ''}</Text>}
-      {canRecord && !editing && <View style={{ flexDirection: 'row' }}><Choice label={g.entry ? 'Change' : 'Record progress'} on={false} onPress={() => setEditing(true)} /></View>}
+      {canRecord && !editing && g.tracking !== 'none' && <View style={{ flexDirection: 'row' }}><Choice label={g.entry ? 'Change' : 'Record progress'} on={false} onPress={() => setEditing(true)} /></View>}
       {canRecord && editing && (
         <>
           {g.tracking === 'percent' ? (
@@ -199,6 +200,42 @@ function GoalRow({ shiftId, goal: g, canRecord, onChanged }: { shiftId: string; 
           <Button title="Save progress" onPress={() => void submit()} loading={busy} disabled={!ready} />
           <Button title="Cancel" kind="outline" onPress={() => setEditing(false)} disabled={busy} />
         </>
+      )}
+      {error && <Banner text={error} />}
+      {g.strategies?.map((s) => <StrategyRow key={s.id} shiftId={shiftId} strategy={s} canRecord={canRecord} onChanged={onChanged} />)}
+    </View>
+  );
+}
+
+const RATED = ['', 'Did not help', 'Helped a little', 'Helped', 'Worked well', 'Worked very well'];
+/** One to five stars for how well a strategy went this shift. Pressing the same star again takes the rating away. */
+function StrategyRow({ shiftId, strategy: s, canRecord, onChanged }: { shiftId: string; strategy: Strategy; canRecord: boolean; onChanged: () => Promise<void> }) {
+  const { org } = useSession();
+  const { busy, error, save } = useSave(onChanged);
+  const [note, setNote] = useState<string | null>(null);
+  const rating = s.entry?.rating ?? 0;
+  const rate = (n: number | null, text = s.entry?.note ?? null) => save('record_care_strategy', { p_shift: shiftId, p_strategy: s.id, p_rating: n, p_note: text?.trim() || null });
+  if (!canRecord && !s.entry) return <View><Text style={{ color: colors.text }}>{s.name}</Text>{s.description && <Muted>{s.description}</Muted>}</View>;
+  return (
+    <View style={{ gap: 4, paddingTop: 6 }}>
+      <Muted>Strategy</Muted>
+      <Text style={{ color: colors.text, fontWeight: '600' }}>{s.name}</Text>
+      {s.description && <Text style={{ color: colors.text, lineHeight: 20 }}>{s.description}</Text>}
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }} accessibilityLabel={`How well ${s.name} went`}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Pressable key={n} disabled={!canRecord || busy} onPress={() => void rate(n === rating ? null : n)} accessibilityRole="button" accessibilityState={{ selected: n === rating, disabled: !canRecord || busy }} accessibilityLabel={`${n} star${n === 1 ? '' : 's'}, ${RATED[n].toLowerCase()}, for ${s.name}`}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 28, lineHeight: 34, color: n <= rating ? '#d97706' : 'rgba(15,23,42,0.28)' }}>{n <= rating ? '★' : '☆'}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {rating > 0 && <Muted>{RATED[rating]}{s.entry?.at ? ` at ${formatTime(s.entry.at, org.timezone)}` : ''}{s.entry?.note ? `: ${s.entry.note}` : ''}</Muted>}
+      {canRecord && rating > 0 && note === null && <Pressable onPress={() => setNote(s.entry?.note ?? '')} accessibilityRole="button" style={{ minHeight: 40, justifyContent: 'center' }}><Muted>{s.entry?.note ? 'Change note' : 'Add a note'}</Muted></Pressable>}
+      {note !== null && (
+        <View style={{ gap: 8 }}>
+          <Input value={note} onChangeText={setNote} multiline placeholder="What worked, or what got in the way?" accessibilityLabel={`Note for ${s.name}`} maxLength={2000} />
+          <View style={{ flexDirection: 'row', gap: 8 }}><Choice label="Save note" on disabled={busy} onPress={() => void rate(rating, note).then((ok) => { if (ok) setNote(null); })} /><Choice label="Back" on={false} disabled={busy} onPress={() => setNote(null)} /></View>
+        </View>
       )}
       {error && <Banner text={error} />}
     </View>

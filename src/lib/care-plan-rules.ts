@@ -4,9 +4,10 @@ export type CarePlanRow = {
   status: "draft" | "enabled" | "archived"; created_at: string;
 };
 export type FocusArea = { id: string; plan_id: string; name: string; description: string | null };
-export type CareGoal = { id: string; plan_id: string; focus_id: string; name: string; description: string | null; colour: string; tracking: "none" | "percent" | "per_shift"; comment_required: boolean; progress: number; updated_at: string };
+export type CareGoal = { id: string; plan_id: string; focus_id: string; name: string; description: string | null; colour: string; tracking: "none" | "percent" | "per_shift"; comment_required: boolean; progress: number; updated_at: string; started_on: string | null; achieved_on: string | null; closed_on: string | null };
+export type CareStrategy = { id: string; plan_id: string; goal_id: string; name: string; description: string | null };
 export type CareTask = { id: string; plan_id: string; goal_id: string; name: string; description: string | null; times: string[]; weekdays: number[]; every_weeks: number; mandatory: boolean; allow_multiple: boolean };
-export type CareEntry = { id: string; plan_id: string; goal_id: string | null; task_id: string | null; kind: "task" | "goal"; name: string; shift_id: string | null; outcome: "done" | "not_done" | null; progress: number | null; note: string | null; recorded_at: string; caregivers?: { name: string } | null };
+export type CareEntry = { id: string; plan_id: string; goal_id: string | null; task_id: string | null; strategy_id: string | null; rating: number | null; kind: "task" | "goal" | "strategy"; name: string; shift_id: string | null; outcome: "done" | "not_done" | null; progress: number | null; note: string | null; recorded_at: string; caregivers?: { name: string } | null };
 
 export const STAGES: Record<CareStage, { label: string; tone: string }> = {
   draft: { label: "Draft", tone: "border-dashed text-muted-foreground" },
@@ -38,6 +39,14 @@ export function taskStats(entries: CareEntry[], taskId: string) {
   return { recorded: mine.length, done, percent: mine.length ? Math.round((done / mine.length) * 100) : null, missed: mine.filter((e) => e.outcome === "not_done") };
 }
 
+export type GoalState = "waiting" | "open" | "achieved" | "closed";
+export const GOAL_STATES: Record<GoalState, string> = { waiting: "Not started", open: "In progress", achieved: "Achieved", closed: "Closed" };
+export function goalState(g: Pick<CareGoal, "started_on" | "achieved_on" | "closed_on">, today: string): GoalState {
+  if (g.achieved_on && g.achieved_on <= today) return "achieved";
+  if (g.closed_on && g.closed_on <= today) return "closed";
+  return g.started_on && g.started_on > today ? "waiting" : "open";
+}
+
 /** Progress of a goal: its latest percentage, or how many shifts worked on it. */
 export function goalProgress(g: CareGoal, entries: CareEntry[]): { text: string; percent: number | null } {
   if (g.tracking === "none") return { text: "Not tracked", percent: null };
@@ -46,16 +55,17 @@ export function goalProgress(g: CareGoal, entries: CareEntry[]): { text: string;
   return { text: mine.length ? `${yes} of ${mine.length} shifts` : "Nothing recorded yet", percent: mine.length ? Math.round((yes / mine.length) * 100) : null };
 }
 
-export type PlanParts = { focus: FocusArea[]; goals: CareGoal[]; tasks: CareTask[]; entries: CareEntry[] };
+export type PlanParts = { focus: FocusArea[]; goals: CareGoal[]; tasks: CareTask[]; strategies: CareStrategy[]; entries: CareEntry[] };
 export function goalsCsv(goals: CareGoal[], plans: CarePlanRow[], parts: PlanParts, today: string): unknown[][] {
-  return [["Goal", "Status", "Care plan", "Focus area", "Tasks", "Progress", "Last updated", "Description"], ...goals.map((g) => {
+  return [["Goal", "Goal status", "Started", "Achieved", "Closed", "Plan status", "Care plan", "Focus area", "Tasks", "Strategies", "Progress", "Last updated", "Description"], ...goals.map((g) => {
     const p = plans.find((x) => x.id === g.plan_id);
-    return [g.name, p ? STAGES[planStage(p, today)].label : "", p?.title ?? "", parts.focus.find((f) => f.id === g.focus_id)?.name ?? "", parts.tasks.filter((t) => t.goal_id === g.id).map((t) => t.name).join("; "),
+    return [g.name, GOAL_STATES[goalState(g, today)], g.started_on ?? "", g.achieved_on ?? "", g.closed_on ?? "", p ? STAGES[planStage(p, today)].label : "", p?.title ?? "", parts.focus.find((f) => f.id === g.focus_id)?.name ?? "", parts.tasks.filter((t) => t.goal_id === g.id).map((t) => t.name).join("; "),
+      parts.strategies.filter((s) => s.goal_id === g.id).map((s) => s.name).join("; "),
       goalProgress(g, parts.entries).text, g.updated_at.slice(0, 10), g.description ?? ""];
   })];
 }
 export function recordsCsv(entries: CareEntry[], when: (iso: string) => string): unknown[][] {
-  return [["When", "Type", "Name", "Result", "Note", "Staff"], ...entries.map((e) => [when(e.recorded_at), e.kind === "task" ? "Task" : "Goal", e.name, entryText(e), e.note ?? "", e.caregivers?.name ?? ""])];
+  return [["When", "Type", "Name", "Result", "Note", "Staff"], ...entries.map((e) => [when(e.recorded_at), { task: "Task", goal: "Goal", strategy: "Strategy" }[e.kind], e.name, entryText(e), e.note ?? "", e.caregivers?.name ?? ""])];
 }
-export const entryText = (e: Pick<CareEntry, "kind" | "outcome" | "progress">) =>
-  e.progress != null ? `${e.progress}%` : e.kind === "goal" ? (e.outcome === "done" ? "Worked on" : "Not worked on") : e.outcome === "done" ? "Done" : "Not done";
+export const entryText = (e: Pick<CareEntry, "kind" | "outcome" | "progress"> & { rating?: number | null }) =>
+  e.rating ? `${e.rating} of 5 stars` : e.progress != null ? `${e.progress}%` : e.kind === "goal" ? (e.outcome === "done" ? "Worked on" : "Not worked on") : e.outcome === "done" ? "Done" : "Not done";

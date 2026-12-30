@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MATCH_MODES } from "@/lib/match-rules";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
@@ -193,6 +194,25 @@ function SettingsInner() {
                 <Checkbox disabled={ro} checked={draft.showTypeTags} onCheckedChange={(v) => set("showTypeTags", !!v)} />
                 <span><b>Show shift type colour tags on the calendar.</b><br /><span className="text-muted-foreground">Turn off for a calmer calendar. Types still show inside each shift.</span></span>
               </label>
+            </CardContent>
+          </Card>
+          <Card className="mt-4">
+            <CardHeader><CardTitle>Matching and open shifts</CardTitle><CardDescription>What each client needs is set on their Matching tab.</CardDescription></CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="match-default">Who can take an open shift</Label>
+                <select id="match-default" disabled={ro} value={draft.matchDefault} onChange={(e) => set("matchDefault", e.target.value as typeof draft.matchDefault)} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {MATCH_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+                <p className="mt-1 text-xs text-muted-foreground">The starting choice. It can be changed on each shift.</p>
+              </div>
+              <div>
+                <Label htmlFor="match-editors">Who sets up needs and qualifications</Label>
+                <select id="match-editors" disabled={ro} value={draft.matchEditors} onChange={(e) => set("matchEditors", e.target.value as typeof draft.matchEditors)} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <option value="admin">Administrators only</option>
+                  <option value="office">All office staff</option>
+                </select>
+              </div>
             </CardContent>
           </Card>
           <div className="mt-4"><ShiftTypesCard canEdit={!ro} /></div>

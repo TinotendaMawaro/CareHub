@@ -306,7 +306,7 @@ export default function ShiftScreen() {
 
         {!cancelled && care.plans.map((p) => {
           const c = clients.find((x) => x.id === p.client_id);
-          return <CarePlanCard key={p.plan_id} shiftId={shift.id} plan={p} clientName={c?.first_name ?? 'The client'} canRecord={canRecord} onChanged={load} />;
+          return <CarePlanCard key={p.plan_id} shiftId={shift.id} plan={p} clientName={c?.first_name ?? 'the client'} canRecord={canRecord} onChanged={load} />;
         })}
 
         {!cancelled && <TripsCard shiftId={shift.id} canEdit={!locked} />}

@@ -1,27 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Archive, ArchiveRestore, Mail, MessageSquareText, PlusCircle, Search, Tags, X } from "lucide-react";
+import { Archive, ArchiveRestore, Mail, Columns3, MessageSquareText, PlusCircle, Search, Tags, X } from "lucide-react";
 import { archiveClients, restoreClients } from "@/components/clients/client-actions";
 import ClientDetailsModal from "@/components/clients/client-details-modal";
 import ClientModal from "@/components/clients/client-modal";
 import ClientScheduleModal from "@/components/clients/client-schedule-modal";
+import { HealthInsights } from "@/components/clients/health-insights";
 import { ComposeDialog } from "@/components/messages/compose-dialog";
 import { ClientStatusDialog } from "@/components/clients/client-status-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { confirmDialog } from "@/components/ui/app-dialogs";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useClients } from "@/hooks/use-clients";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { ageFrom, ageGroup, turnsAdultSoon } from "@/lib/age";
-import { ATTENTION, CLIENT_STATUSES, needs, profileHealth, type AttentionKey, type ClientAttention, type ClientStatus } from "@/lib/client-lifecycle";
+import { COLUMNS, readColumns, saveColumns, type ColumnKey, DEFAULT_COLUMNS } from "@/lib/client-columns";
+import { HEALTH, HEALTH_GROUPS, flagged, healthInsights, type HealthGroup, type HealthKey, type HealthRow, type Snapshot } from "@/lib/client-health";
+import { CLIENT_STATUSES, profileHealth, type ClientAttention, type ClientStatus } from "@/lib/client-lifecycle";
 import { clientRpc } from "@/lib/client-rpc";
 import { isoToZonedInput } from "@/lib/format";
 import type { Channel } from "@/lib/messages";
 import type { Client } from "@/lib/types";
+import { mondayOf } from "@/lib/week";
 import { cn } from "@/lib/utils";
 import ClientTable from "./client-table";
 
@@ -44,7 +49,12 @@ export default function ClientsPage() {
   const [archivedView, setArchivedView] = useState(false);
   const [statuses, setStatuses] = useState<ClientStatus[]>(["active"]); // empty = every status
   const [age, setAge] = useState<AgeFilter>("all");
-  const [flag, setFlag] = useState<AttentionKey | null>(null);
+  const [flag, setFlag] = useState<HealthKey | null>(null);
+  const [group, setGroup] = useState<HealthGroup | "all">("all");
+  const [health, setHealth] = useState<Map<string, HealthRow> | null>(null);
+  const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
+  const [columns, setColumns] = useState<ColumnKey[]>(DEFAULT_COLUMNS);
+  useEffect(() => setColumns(readColumns()), []);
   const [searchTerm, setSearchTerm] = useState("");
   const [sortBy, setSortBy] = useState<Sort>("name");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
@@ -61,6 +71,7 @@ export default function ClientsPage() {
 
   const loadAttention = useCallback(() => {
     clientRpc.attention().then(setAttention).catch(() => setAttention(null));
+    clientRpc.health().then(setHealth).catch(() => setHealth(null));
   }, []);
   useEffect(loadAttention, [loadAttention, clients]);
 
@@ -71,6 +82,15 @@ export default function ClientsPage() {
     current.forEach((c) => m.set(c.status, (m.get(c.status) ?? 0) + 1));
     return m;
   }, [current]);
+
+  // Counted across everyone, whatever is filtered below. The week's first full count is kept to compare with later.
+  const metrics = useMemo(() => (loading || !attention || !health ? null : Object.fromEntries(HEALTH.map((m) => [m.key, current.filter((c) => flagged(m.key, c, attention.get(c.id), health.get(c.id), today)).length]))), [loading, attention, health, current, today]);
+  const counted = !!metrics && current.length > 0;
+  useEffect(() => {
+    if (counted) clientRpc.snapshots(metrics!).then(setSnapshots).catch(() => setSnapshots(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counted]);
+  const insights = metrics && snapshots ? healthInsights(metrics, snapshots, mondayOf(today)) : null;
 
   const byStatus = useMemo(
     () => (archivedView ? archived : current.filter((c) => statuses.length === 0 || statuses.includes(c.status as ClientStatus))),
@@ -92,13 +112,13 @@ export default function ClientsPage() {
       : sortBy === "health" ? profileHealth(c, attention?.get(c.id)).percent
       : c.fullName.toLowerCase();
     return inView
-      .filter((c) => !flag || archivedView || needs(flag, c, attention?.get(c.id), today))
+      .filter((c) => !flag || archivedView || flagged(flag, c, attention?.get(c.id), health?.get(c.id), today))
       .filter((c) => !q || [c.fullName, c.email, c.address, c.phone, c.ndisNumber].some((v) => v?.toLowerCase().includes(q)))
       .sort((a, b) => {
         const [x, y] = [value(a), value(b)];
         return (x < y ? -1 : x > y ? 1 : 0) * (sortOrder === "asc" ? 1 : -1);
       });
-  }, [inView, flag, archivedView, attention, today, searchTerm, sortBy, sortOrder]);
+  }, [inView, flag, archivedView, attention, health, today, searchTerm, sortBy, sortOrder]);
 
   // Only what is on screen can be acted on in bulk.
   const picked = rows.filter((c) => selected.has(c.id));
@@ -148,6 +168,8 @@ export default function ClientsPage() {
       {success && <Alert className="border-green-200 bg-green-50"><AlertDescription className="text-green-800">{success}</AlertDescription></Alert>}
       {error && <Alert className="border-red-200 bg-red-50"><AlertDescription className="text-red-800">{error}</AlertDescription></Alert>}
 
+      {!archivedView && insights && <HealthInsights data={insights} onPick={(k) => { setGroup("all"); setFlag(k); setStatuses([]); setAge("all"); setSelected(new Set()); }} />}
+
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by status">
         <Chip on={!archivedView && statuses.length === 0} onClick={() => { show(false); setStatuses([]); }} label="All" count={current.length} />
         {CLIENT_STATUSES.map((s) => (
@@ -174,10 +196,17 @@ export default function ClientsPage() {
       </div>
 
       {!archivedView && attention && (
+        <div className="space-y-3">
+        {health && (
+          <div className="flex flex-wrap gap-x-4 gap-y-1 border-b text-sm" role="tablist" aria-label="Client health">
+            {[{ key: "all" as const, label: "Needs attention" }, ...HEALTH_GROUPS].map((g) => <button key={g.key} type="button" role="tab" aria-selected={group === g.key} onClick={() => { setGroup(g.key); setFlag(null); }} className={cn("-mb-px border-b-2 pb-2", group === g.key ? "border-primary font-medium" : "border-transparent text-muted-foreground hover:text-foreground")}>{g.label}</button>)}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
-          {ATTENTION.map((a) => {
-            const n = inView.filter((c) => needs(a.key, c, attention.get(c.id), today)).length;
+          {HEALTH.filter((a) => (group === "all" || a.group === group) && (health || !["overdue", "unpriced", "medication", "tasks", "forms", "risks"].includes(a.key))).map((a) => {
+            const n = inView.filter((c) => flagged(a.key, c, attention.get(c.id), health?.get(c.id), today)).length;
             const on = flag === a.key;
+            if (group === "all" && n === 0 && !on) return null;
             return (
               <button key={a.key} type="button" aria-pressed={on} disabled={n === 0 && !on} onClick={() => { setFlag(on ? null : a.key); setSelected(new Set()); }} className="text-left disabled:cursor-default">
                 <Card className={cn("h-full p-4 transition-all", n > 0 && "hover:shadow-md", on && "border-primary ring-1 ring-primary")}>
@@ -187,6 +216,8 @@ export default function ClientsPage() {
               </button>
             );
           })}
+        </div>
+        {group === "all" && !flag && inView.length > 0 && HEALTH.every((a) => !inView.some((c) => flagged(a.key, c, attention.get(c.id), health?.get(c.id), today))) && <p className="text-sm text-muted-foreground">Nothing needs attention for these clients.</p>}
         </div>
       )}
 
@@ -221,7 +252,18 @@ export default function ClientsPage() {
                 <option value="health">Profile completeness</option>
               </select>
               <Button variant="outline" size="icon" aria-label={sortOrder === "asc" ? "Sorted ascending" : "Sorted descending"} onClick={() => setSortOrder(sortOrder === "asc" ? "desc" : "asc")}>{sortOrder === "asc" ? "↑" : "↓"}</Button>
-              {flag && <Button size="sm" variant="secondary" onClick={() => setFlag(null)}>{ATTENTION.find((a) => a.key === flag)!.label}<X className="ml-1.5 h-3.5 w-3.5" /></Button>}
+              {!archivedView && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild><Button variant="outline" className="hidden md:inline-flex"><Columns3 className="mr-1.5 h-4 w-4" />Columns</Button></DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuLabel>Columns to show</DropdownMenuLabel>
+                    {COLUMNS.filter((c) => health || !["unpaid", "unpriced", "documents", "medication", "tasks", "risks"].includes(c.key)).map((c) => (
+                      <DropdownMenuCheckboxItem key={c.key} checked={columns.includes(c.key)} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => { const next = v ? COLUMNS.map((x) => x.key).filter((k) => k === c.key || columns.includes(k)) : columns.filter((k) => k !== c.key); setColumns(next); saveColumns(next); }}>{c.label}</DropdownMenuCheckboxItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {flag && <Button size="sm" variant="secondary" onClick={() => setFlag(null)}>{HEALTH.find((a) => a.key === flag)!.label}<X className="ml-1.5 h-3.5 w-3.5" /></Button>}
             </>
           )}
         </div>
@@ -229,7 +271,7 @@ export default function ClientsPage() {
           <div className="py-8 text-center text-muted-foreground">Loading clients...</div>
         ) : (
           <ClientTable
-            clients={rows} attention={attention} archivedView={archivedView} timeZone={org.timezone}
+            clients={rows} attention={attention} health={health} columns={columns} archivedView={archivedView} timeZone={org.timezone}
             selected={selected} onSelected={setSelected}
             emptyText={archivedView && !searchTerm && age === "all" ? "Nobody is archived." : searchTerm || flag || age !== "all" ? "No clients match." : "No clients with this status."}
             onEdit={(c) => { setEditingClient(c); setIsModalOpen(true); }}
