@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useClients } from "@/hooks/use-clients";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { careApi } from "@/lib/care-plan-api";
-import { STAGES, goalsCsv, planStage, type CarePlanRow, type CareStage, type PlanParts } from "@/lib/care-plan-rules";
+import { GOAL_STATES, STAGES, goalState, goalsCsv, planStage, type CarePlanRow, type CareStage, type GoalState, type PlanParts } from "@/lib/care-plan-rules";
 import { downloadCsv } from "@/lib/csv";
 import { plainError } from "@/lib/document-files";
 import { isoToZonedInput } from "@/lib/format";
@@ -30,6 +30,7 @@ export default function GoalsPage() {
   const [q, setQ] = useState("");
   const [stage, setStage] = useState<CareStage | "">("active");
   const [client, setClient] = useState("");
+  const [state, setState] = useState<GoalState | "">("");
   useEffect(() => {
     careApi.plans().then(async (plans) => setData({ plans, parts: await careApi.parts(plans.map((p) => p.id), true) })).catch((e) => setError(plainError(e)));
   }, []);
@@ -39,9 +40,9 @@ export default function GoalsPage() {
   const goals = (data?.parts.goals ?? []).filter((g) => {
     const p = planOf.get(g.plan_id);
     const s = q.trim().toLowerCase();
-    return !!p && (!stage || planStage(p, today) === stage) && (!client || p.client_id === client) && (!s || `${g.name} ${names.get(p.client_id) ?? ""}`.toLowerCase().includes(s));
+    return !!p && (!stage || planStage(p, today) === stage) && (!state || goalState(g, today) === state) && (!client || p.client_id === client) && (!s || `${g.name} ${names.get(p.client_id) ?? ""}`.toLowerCase().includes(s));
   });
-  const paged = usePaged(goals, 20, `${q}|${stage}|${client}`);
+  const paged = usePaged(goals, 20, `${q}|${stage}|${client}|${state}`);
   const withPlans = [...new Set((data?.plans ?? []).map((p) => p.client_id))].map((id) => ({ id, name: names.get(id) ?? "Client" })).sort((a, b) => a.name.localeCompare(b.name));
 
   function exportCsv() {
@@ -60,6 +61,7 @@ export default function GoalsPage() {
           <div className="flex flex-wrap gap-2 border-b p-4">
             <div className="relative min-w-[12rem] flex-1 sm:max-w-sm"><Search className="absolute left-2.5 top-3 h-4 w-4 text-muted-foreground" /><Input aria-label="Search goals" placeholder="Goal or client" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             <select aria-label="Care plan status" className={field} value={stage} onChange={(e) => setStage(e.target.value as CareStage | "")}><option value="">Every status</option>{Object.entries(STAGES).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}</select>
+            <select aria-label="Goal status" className={field} value={state} onChange={(e) => setState(e.target.value as GoalState | "")}><option value="">Any goal</option>{Object.entries(GOAL_STATES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             <select aria-label="Client" className={`${field} max-w-full`} value={client} onChange={(e) => setClient(e.target.value)}><option value="">Every client</option>{withPlans.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
           </div>
           {!data ? <p className="p-8 text-center text-sm text-muted-foreground">Loading goals...</p> : goals.length === 0 ? (
@@ -77,7 +79,7 @@ export default function GoalsPage() {
                         <TableCell><Link className="hover:underline" href={`/dashboard/clients/${p.client_id}?tab=care`}>{names.get(p.client_id) ?? "Client"}</Link></TableCell>
                         <TableCell className="hidden md:table-cell"><span className="mr-2">{p.title}</span><StageBadge stage={planStage(p, today)} /></TableCell>
                         <TableCell className="hidden tabular-nums lg:table-cell">{data.parts.tasks.filter((t) => t.goal_id === g.id).length}</TableCell>
-                        <TableCell><GoalProgress goal={g} entries={data.parts.entries} /></TableCell>
+                        <TableCell><GoalProgress goal={g} entries={data.parts.entries} />{goalState(g, today) !== "open" && <span className="text-xs text-muted-foreground">{GOAL_STATES[goalState(g, today)]}</span>}</TableCell>
                       </TableRow>
                     );
                   })}

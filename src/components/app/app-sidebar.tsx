@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BarChart3, Building2, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
   DollarSign, FileText, FileWarning, Files, FolderOpen, HeartHandshake, LayoutDashboard, LogOut, MessageSquare, Receipt,
-  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield,
+  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield, Sparkles, TrendingUp, ListChecks,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -39,6 +39,7 @@ const SECTIONS: Section[] = [
       { href: "/dashboard/scheduling", label: "Shifts", icon: CalendarRange },
       { href: "/dashboard/schedule", label: "Calendar", icon: CalendarDays },
       { href: "/dashboard/roster", label: "Roster", icon: Briefcase },
+      { href: "/dashboard/smart-match", label: "Smart Match", icon: Sparkles },
       { href: "/dashboard/approvals", label: "Approvals", icon: CheckCheck, badge: "approvals" },
     ],
   },
@@ -79,7 +80,11 @@ const SECTIONS: Section[] = [
   },
   {
     id: "insights", label: "Insights", icon: BarChart3,
-    items: [{ href: "/dashboard/reports", label: "Reports", icon: LineChart }],
+    items: [
+      { href: "/dashboard/reports", label: "Reports", icon: LineChart },
+      { href: "/dashboard/reports/care-progress", label: "Care plan progress", icon: TrendingUp },
+      { href: "/dashboard/reports/care-activity", label: "Care activity log", icon: ListChecks },
+    ],
   },
   {
     id: "admin", label: "Admin", icon: Settings,

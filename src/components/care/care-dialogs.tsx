@@ -2,44 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { showDate } from "@/components/clients/client-journey";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Check, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { careApi, type Overlap } from "@/lib/care-plan-api";
-import { TIMES, TRACKING, type CareGoal, type CarePlanRow, type CareTask, type FocusArea } from "@/lib/care-plan-rules";
+import { TIMES, TRACKING, type CareGoal, type CarePlanRow, type CareStrategy, type CareTask, type FocusArea } from "@/lib/care-plan-rules";
 import { plainError } from "@/lib/document-files";
 import { addDays } from "@/lib/week";
 import { cn } from "@/lib/utils";
 import { GOAL_COLOURS, selectCls } from "./care-bits";
-
-type Shell = { title: string; hint?: string; save: string; ready?: boolean; onSave: () => Promise<unknown>; onClose: () => void; children: React.ReactNode };
-/** A form in a dialog that stays open, with the reason, when saving fails. */
-function FormDialog({ title, hint, save, ready = true, onSave, onClose, children }: Shell) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className={hint ? undefined : "sr-only"}>{hint ?? title}</DialogDescription></DialogHeader>
-        <form className="space-y-4" onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true); setError(null);
-          try { await onSave(); } catch (x) { setError(plainError(x)); setBusy(false); }
-        }}>
-          {children}
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !ready}>{busy ? "Saving..." : save}</Button></DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-const Check = ({ on, set, children }: { on: boolean; set: (v: boolean) => void; children: React.ReactNode }) => (
-  <label className="flex items-start gap-2 text-sm"><Checkbox className="mt-0.5" checked={on} onCheckedChange={(v) => set(!!v)} /><span>{children}</span></label>
-);
 
 export function PlanDialog({ clientId, plan, canCopy, today, onClose, onSaved }: { clientId: string; plan?: CarePlanRow; canCopy?: string; today: string; onClose: () => void; onSaved: (id: string) => void }) {
   const [v, setV] = useState({ title: plan?.title ?? "", start: plan?.start_date ?? today, end: plan?.end_date ?? addDays(today, 364), review: plan?.review_date ?? (plan ? "" : addDays(today, 180)), copy: !!canCopy });
@@ -69,11 +41,12 @@ export function FocusDialog({ planId, focus, onClose, onSaved }: { planId: strin
 }
 
 export function GoalDialog({ planId, focus, focusId, goal, onClose, onSaved }: { planId: string; focus: FocusArea[]; focusId: string; goal?: CareGoal; onClose: () => void; onSaved: () => void }) {
-  const [v, setV] = useState({ focus_id: goal?.focus_id ?? focusId, name: goal?.name ?? "", description: goal?.description ?? "", colour: goal?.colour ?? GOAL_COLOURS[0], tracking: goal?.tracking ?? ("none" as CareGoal["tracking"]), comment_required: goal?.comment_required ?? false });
+  const [v, setV] = useState({ focus_id: goal?.focus_id ?? focusId, name: goal?.name ?? "", description: goal?.description ?? "", colour: goal?.colour ?? GOAL_COLOURS[0], tracking: goal?.tracking ?? ("none" as CareGoal["tracking"]), comment_required: goal?.comment_required ?? false, started_on: goal?.started_on ?? "", achieved_on: goal?.achieved_on ?? "", closed_on: goal?.closed_on ?? "" });
+  const badDates = !!v.started_on && [v.achieved_on, v.closed_on].some((d) => d && d < v.started_on);
   const help = { none: "Staff see the goal but record nothing against it.", percent: "Staff set how far along the goal is, from 0 to 100%.", per_shift: "Staff say on each shift whether they worked on it." }[v.tracking];
   return (
-    <FormDialog title={goal ? "Edit goal" : "New goal"} save="Save" ready={!!v.name.trim()} onClose={onClose}
-      onSave={async () => { await careApi.savePart("care_plan_goals", goal?.id ?? null, { ...v, plan_id: planId, name: v.name.trim(), description: v.description.trim() || null, comment_required: v.tracking !== "none" && v.comment_required }); onSaved(); }}>
+    <FormDialog title={goal ? "Edit goal" : "New goal"} save="Save" ready={!!v.name.trim() && !badDates} onClose={onClose}
+      onSave={async () => { await careApi.savePart("care_plan_goals", goal?.id ?? null, { ...v, plan_id: planId, name: v.name.trim(), description: v.description.trim() || null, comment_required: v.tracking !== "none" && v.comment_required, started_on: v.started_on || null, achieved_on: v.achieved_on || null, closed_on: v.closed_on || null }); onSaved(); }}>
       <div><Label htmlFor="g-name">Goal</Label><Input id="g-name" autoFocus maxLength={160} placeholder="What the client wants to achieve" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></div>
       <div><Label htmlFor="g-desc">Description</Label><Textarea id="g-desc" maxLength={2000} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} /></div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -83,7 +56,23 @@ export function GoalDialog({ planId, focus, focusId, goal, onClose, onSaved }: {
         </fieldset>
       </div>
       <div><Label htmlFor="g-track">Track progress</Label><select id="g-track" className={selectCls} value={v.tracking} onChange={(e) => setV({ ...v, tracking: e.target.value as CareGoal["tracking"] })}>{Object.entries(TRACKING).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select><p className="mt-1 text-xs text-muted-foreground">{help}</p></div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {([["started_on", "Started"], ["achieved_on", "Achieved"], ["closed_on", "Closed"]] as const).map(([k, l]) => <div key={k}><Label htmlFor={`g-${k}`}>{l}</Label><Input id={`g-${k}`} type="date" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></div>)}
+      </div>
+      <p className={cn("!mt-1 text-xs", badDates ? "text-destructive" : "text-muted-foreground")}>{badDates ? "A goal cannot end before it starts." : "All optional. Once achieved or closed, it leaves staff's shifts and is not copied to the next plan."}</p>
       {v.tracking !== "none" && <Check on={v.comment_required} set={(x) => setV({ ...v, comment_required: x })}>Staff must add a comment each time</Check>}
+    </FormDialog>
+  );
+}
+
+export function StrategyDialog({ planId, goals, goalId, strategy, onClose, onSaved }: { planId: string; goals: CareGoal[]; goalId: string; strategy?: CareStrategy; onClose: () => void; onSaved: () => void }) {
+  const [v, setV] = useState({ goal_id: strategy?.goal_id ?? goalId, name: strategy?.name ?? "", description: strategy?.description ?? "" });
+  return (
+    <FormDialog title={strategy ? "Edit strategy" : "New strategy"} hint="A way of working towards the goal. Staff rate how well it went, from one to five stars." save="Save" ready={!!v.name.trim()} onClose={onClose}
+      onSave={async () => { await careApi.savePart("care_plan_strategies", strategy?.id ?? null, { ...v, plan_id: planId, name: v.name.trim(), description: v.description.trim() || null }); onSaved(); }}>
+      <div><Label htmlFor="s-name">Strategy</Label><Input id="s-name" autoFocus maxLength={160} placeholder="For example: Use a picture recipe" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></div>
+      <div><Label htmlFor="s-desc">How to do it</Label><Textarea id="s-desc" maxLength={2000} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} /></div>
+      <div><Label htmlFor="s-goal">Goal</Label><select id="s-goal" className={selectCls} value={v.goal_id} onChange={(e) => setV({ ...v, goal_id: e.target.value })}>{goals.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
     </FormDialog>
   );
 }

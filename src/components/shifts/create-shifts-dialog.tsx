@@ -12,6 +12,9 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { FundPicker, useForecast } from "@/components/billing/billing-bits";
 import { FundGapDialog, type FundGap } from "@/components/billing/fund-gap-dialog";
+import { MatchList, useMatch } from "@/components/matching/match-bits";
+import { OfferFields, useOfferRules } from "@/components/matching/offer";
+import { matchApi, type Posting } from "@/lib/match-api";
 import { useToast } from "@/hooks/use-toast";
 import { defaultFund, hasGap, type FundOption } from "@/lib/billing";
 import { billingRpc, type ForecastInput } from "@/lib/billing-rpc";
@@ -27,7 +30,8 @@ import { useShiftTypes } from "@/hooks/use-shift-types";
 import { EMPTY_SETUP, ShiftSetupFields, setupIsEmpty, setupToDetails, type SetupValue } from "@/components/shifts/shift-setup-fields";
 import { minWorkers, occurrenceDates, ratioCapacity } from "@/lib/recurrence";
 import { parseRpcError, shiftRpc, type ShiftBlock } from "@/lib/shift-rpc";
-import { money } from "@/lib/format";
+import { money, zonedToIso } from "@/lib/format";
+import { addDays } from "@/lib/week";
 
 const WEEKDAYS = [
   [1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [7, "Sun"],
@@ -81,6 +85,10 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
   const [workerIds, setWorkerIds] = useState<string[]>(defaults?.workerIds ?? []);
   const [clientFilter, setClientFilter] = useState("");
   const [workerFilter, setWorkerFilter] = useState("");
+  const [byName, setByName] = useState(false);
+  const [offering, setOffering] = useState(false);
+  const offerRules = useOfferRules();
+  const [offer, setOffer] = useState<Posting | null>(null);
   const [siteId, setSiteId] = useState(copy?.siteId ?? defaults?.siteId ?? "");
   const [useSiteAddress, setUseSiteAddress] = useState(copy?.useSiteAddress ?? true);
   const [ratio, setRatio] = useState(copy?.ratio ?? "1:1");
@@ -153,6 +161,9 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
   const dates = useMemo(() => occurrenceDates(date, rule), [date, rule]);
   const totalShifts = dates.length * blocks.length;
   const warnings = site && dates.length ? siteWarnings({ facility: site, closures: siteInfo?.closures ?? [], dates, blocks, clients: clientIds.length, staff: workerIds.length }) : [];
+  const ranges = useMemo(() => dates.flatMap((d) => blocks.filter((b) => b.start_time && b.end_time).map((b) => ({ start: zonedToIso(`${d}T${b.start_time}`, org.timezone), end: zonedToIso(`${b.end_time <= b.start_time ? addDays(d, 1) : d}T${b.end_time}`, org.timezone) }))).slice(0, 400), [dates, blocks, org.timezone]);
+  const matchInput = clientIds.length && ranges.length ? { clients: clientIds, ranges, site: siteId || null } : null;
+  const match = useMatch(byName ? null : matchInput);
   // The people who belong to the chosen facility come first.
   const localFirst = <T extends { id: string }>(list: T[], local: string[] | undefined) => (local?.length ? [...list].sort((a, b) => Number(local.includes(b.id)) - Number(local.includes(a.id))) : list);
   const residents = clients.filter((c) => isBookable(c) && siteInfo?.clients.includes(c.id));
@@ -223,9 +234,15 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
       if (res.shift_ids.length && (siteId || !setupIsEmpty(setup))) {
         await shiftRpc.setDetails(res.shift_ids, setupToDetails(setup, { includeNotes: false }));
       }
+      let told: number | null = null;
+      if (offering && !workerIds.length && res.shift_ids.length) {
+        // The shifts are saved by now, so a failure here must not look like nothing was created.
+        try { told = (await matchApi.post(res.shift_ids, offer ?? offerRules)).told; }
+        catch (e) { toast({ title: "Created, but not offered to staff", description: parseRpcError(e).message, variant: "destructive" }); }
+      }
       toast({
         title: `${res.shift_ids.length} shift${res.shift_ids.length === 1 ? "" : "s"} created`,
-        description: [res.skipped.length && `${res.skipped.length} skipped because a worker was already booked.`, res.unfunded && `${res.unfunded} without a fund. See Finance, Missing funds.`].filter(Boolean).join(" ") || undefined,
+        description: [told !== null && (told ? `Offered: ${told} staff told.` : "Offered, but nobody free meets the rules."), res.skipped.length && `${res.skipped.length} skipped because a worker was already booked.`, res.unfunded && `${res.unfunded} without a fund. See Finance, Missing funds.`].filter(Boolean).join(" ") || undefined,
       });
       onCreated?.();
       onClose();
@@ -270,6 +287,11 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
             </section>
             <section className="space-y-2">
               <Label>Support workers ({workerIds.length}) <span className="font-normal text-muted-foreground">leave empty to offer later</span></Label>
+              {matchInput && !match.error && !byName ? (
+                <div className="max-h-72 overflow-y-auto rounded-md border p-2">
+                  <MatchList list={match.list} error={null} total={ranges.length} selected={workerIds} onPick={(m) => toggle(workerIds, setWorkerIds, m.caregiver_id)} search />
+                </div>
+              ) : <>
               <Input placeholder="Search workers" value={workerFilter} onChange={(e) => setWorkerFilter(e.target.value)} />
               <ScrollArea className="h-40 rounded-md border p-2">
                 {filteredWorkers.map((c) => (
@@ -279,6 +301,9 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
                   </label>
                 ))}
               </ScrollArea>
+              </>}
+              {!matchInput ? <p className="text-xs text-muted-foreground">Choose a client and times to see who fits best.</p>
+                : !match.error && <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setByName(!byName)}>{byName ? "Rank by best match" : "List everyone by name"}</Button>}
             </section>
           </div>
 
@@ -415,6 +440,13 @@ export default function CreateShiftsDialog({ isOpen, onClose, onCreated, default
             <Label>Shift setup</Label>
             <ShiftSetupFields value={setup} onChange={setSetup} types={types} clientCount={clientIds.length} />
           </section>
+
+          {workerIds.length === 0 && (
+            <section className="space-y-3 rounded-md border p-3">
+              <label className="flex items-start gap-2 text-sm"><Checkbox className="mt-0.5" checked={offering} onCheckedChange={(v) => setOffering(!!v)} /><span><b className="font-medium">Offer to staff once created</b><span className="block text-muted-foreground">People who qualify are told and can ask for {totalShifts === 1 ? "it" : "them"} in the app.</span></span></label>
+              {offering && <OfferFields v={offer ?? offerRules} onChange={setOffer} match={matchInput} siteId={siteId || null} />}
+            </section>
+          )}
 
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={skipConflicts} onCheckedChange={(v) => setSkipConflicts(!!v)} />

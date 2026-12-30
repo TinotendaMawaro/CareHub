@@ -25,6 +25,7 @@ export const PERMISSIONS: { area: string; action: string; roles: AppRole[] }[] =
   { area: "Shifts", action: "Create, edit, split, assign and cancel shifts", roles: ["admin", "manager", "office"] },
   { area: "Shifts", action: "Approve timesheets and shifts", roles: ["admin", "manager", "office"] },
   { area: "Shifts", action: "See own shifts, start and end them with GPS", roles: ["caregiver"] },
+  { area: "Shifts", action: "Set up support needs and qualifications for matching (office too, if allowed in settings)", roles: ["admin"] },
   { area: "Clients", action: "Add and edit clients and their teams", roles: ["admin", "manager", "office"] },
   { area: "Clients", action: "Read care details of clients they support", roles: ["caregiver"] },
   { area: "Staff", action: "Add staff and office users", roles: ["admin", "manager", "office"] },

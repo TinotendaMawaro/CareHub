@@ -28,6 +28,10 @@
     --chart-3: 142 55% 60%;
     --chart-4: 142 45% 70%;
     --chart-5: 142 35% 80%;
+    --viz-done: #00b894;
+    --viz-not-done: #f47230;
+    --viz-missed: #257de0;
+    --viz-goal: #6a4ce2;
     --radius: 0.75rem;
     --sidebar-background: 225 32% 10%;
     --sidebar-foreground: 210 40% 98%;
@@ -79,6 +83,10 @@
     --chart-3: 142 55% 60%;
     --chart-4: 142 45% 70%;
     --chart-5: 142 35% 80%;
+    --viz-done: #00a888;
+    --viz-not-done: #e76624;
+    --viz-missed: #338ced;
+    --viz-goal: #9887ef;
     --sidebar-background: 225 32% 8%;
     --sidebar-foreground: 210 40% 98%;
     --sidebar-primary: 142 75% 50%;

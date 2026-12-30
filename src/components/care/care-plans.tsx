@@ -11,18 +11,20 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { useToast } from "@/hooks/use-toast";
 import { careApi, type PlanLog } from "@/lib/care-plan-api";
-import { entryText, planStage, recordsCsv, taskStats, whenText, type CareGoal, type CarePlanRow, type CareTask, type FocusArea, type PlanParts } from "@/lib/care-plan-rules";
+import { GOAL_STATES, entryText, goalState, planStage, recordsCsv, taskStats, whenText, type CareGoal, type CarePlanRow, type CareStrategy, type CareTask, type FocusArea, type PlanParts } from "@/lib/care-plan-rules";
 import { downloadCsv } from "@/lib/csv";
 import { plainError } from "@/lib/document-files";
 import { formatWhen, isoToZonedInput } from "@/lib/format";
 import { addDays } from "@/lib/week";
 import { cn } from "@/lib/utils";
 import { GoalProgress, StageBadge } from "./care-bits";
-import { EnableDialog, FocusDialog, GoalDialog, PlanDialog, ReviewDialog, TaskDialog } from "./care-dialogs";
+import { EnableDialog, FocusDialog, GoalDialog, PlanDialog, ReviewDialog, StrategyDialog, TaskDialog } from "./care-dialogs";
+import { CareProgress, Stars, goalDates } from "./care-progress";
+import { ratings } from "@/lib/care-report";
 
 type Open =
   | { kind: "plan"; plan?: CarePlanRow } | { kind: "focus"; focus?: FocusArea } | { kind: "goal"; focusId: string; goal?: CareGoal }
-  | { kind: "task"; goalId: string; task?: CareTask } | { kind: "enable" } | { kind: "review" };
+  | { kind: "task"; goalId: string; task?: CareTask } | { kind: "strategy"; goalId: string; strategy?: CareStrategy } | { kind: "enable" } | { kind: "review" };
 
 const LOG: Record<string, string> = { plan_created: "Created", plan_enabled: "Enabled", plan_archived: "Archived", dates_changed: "Dates changed", plan_reviewed: "Reviewed", review_date_changed: "Review date changed", plan_edited: "Edited" };
 function logDetail(l: PlanLog): string {
@@ -44,7 +46,7 @@ export function CarePlans({ clientId, clientName }: { clientId: string; clientNa
   const [picked, setPicked] = useState<string | null>(null);
   const [parts, setParts] = useState<(PlanParts & { id: string }) | null>(null);
   const [log, setLog] = useState<Awaited<ReturnType<typeof careApi.log>>>([]);
-  const [view, setView] = useState<"plan" | "records" | "changes">("plan");
+  const [view, setView] = useState<"plan" | "progress" | "records" | "changes">("plan");
   const [open, setOpen] = useState<Open | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -122,8 +124,8 @@ export function CarePlans({ clientId, clientName }: { clientId: string; clientNa
                   </div>
                 </div>
 
-                <div className="flex gap-4 border-b text-sm" role="tablist" aria-label="Care plan sections">
-                  {([["plan", "Goals and tasks"], ["records", `Records${mine?.entries.length ? ` (${mine.entries.length})` : ""}`], ["changes", "Change log"]] as const).map(([k, l]) => (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 border-b text-sm" role="tablist" aria-label="Care plan sections">
+                  {([["plan", "Goals and tasks"], ["progress", "Progress"], ["records", `Records${mine?.entries.length ? ` (${mine.entries.length})` : ""}`], ["changes", "Change log"]] as const).map(([k, l]) => (
                     <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={cn("-mb-px border-b-2 pb-2", view === k ? "border-primary font-medium" : "border-transparent text-muted-foreground hover:text-foreground")}>{l}</button>
                   ))}
                 </div>
@@ -142,7 +144,7 @@ export function CarePlans({ clientId, clientName }: { clientId: string; clientNa
                         {mine.goals.filter((g) => g.focus_id === f.id).map((g) => (
                           <article key={g.id} className="rounded-lg border border-l-4 p-4" style={{ borderLeftColor: g.colour }}>
                             <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 space-y-1"><h4 className="break-words font-medium">{g.name}</h4>{g.description && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{g.description}</p>}<GoalProgress goal={g} entries={mine.entries} /></div>
+                              <div className="min-w-0 space-y-1"><h4 className="break-words font-medium">{g.name}</h4>{g.description && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{g.description}</p>}<div className="flex flex-wrap items-center gap-x-3 gap-y-1">{goalState(g, today) !== "open" && <Badge variant="secondary">{GOAL_STATES[goalState(g, today)]}</Badge>}<GoalProgress goal={g} entries={mine.entries} /></div>{goalDates(g) && <p className="text-xs text-muted-foreground">{goalDates(g)}</p>}</div>
                               {icons(g.name, () => setOpen({ kind: "goal", focusId: f.id, goal: g }), () => void drop("care_plan_goals", g.id, g.name))}
                             </div>
                             <ul className="mt-2 divide-y">
@@ -159,7 +161,15 @@ export function CarePlans({ clientId, clientName }: { clientId: string; clientNa
                                 );
                               })}
                             </ul>
-                            {canEdit && <Button size="sm" variant="ghost" className="mt-1 h-8 px-2" onClick={() => setOpen({ kind: "task", goalId: g.id })}><Plus className="mr-1 h-4 w-4" />Add task</Button>}
+                            {mine.strategies.some((s) => s.goal_id === g.id) && (
+                              <div className="mt-1 border-t pt-2">
+                                <p className="text-xs font-medium text-muted-foreground">Strategies</p>
+                                <ul className="divide-y">{mine.strategies.filter((s) => s.goal_id === g.id).map((s) => (
+                                  <li key={s.id} className="flex items-start justify-between gap-2 py-2 text-sm"><div className="min-w-0"><p className="break-words">{s.name}</p>{s.description && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{s.description}</p>}<Stars r={ratings(mine.entries, { strategy: s.id })} /></div>{icons(s.name, () => setOpen({ kind: "strategy", goalId: g.id, strategy: s }), () => void drop("care_plan_strategies", s.id, s.name))}</li>
+                                ))}</ul>
+                              </div>
+                            )}
+                            {canEdit && <div className="mt-1 flex flex-wrap gap-1"><Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => setOpen({ kind: "task", goalId: g.id })}><Plus className="mr-1 h-4 w-4" />Add task</Button><Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => setOpen({ kind: "strategy", goalId: g.id })}><Plus className="mr-1 h-4 w-4" />Add strategy</Button></div>}
                           </article>
                         ))}
                         {canEdit && <Button size="sm" variant="outline" onClick={() => setOpen({ kind: "goal", focusId: f.id })}><Plus className="mr-1 h-4 w-4" />Add goal</Button>}
@@ -168,6 +178,8 @@ export function CarePlans({ clientId, clientName }: { clientId: string; clientNa
                     {canEdit && <Button variant={mine.focus.length ? "outline" : "default"} onClick={() => setOpen({ kind: "focus" })}><Plus className="mr-1.5 h-4 w-4" />Add focus area</Button>}
                   </div>
                 )}
+
+                {mine && view === "progress" && <CareProgress key={plan.id} plan={plan} parts={mine} clientName={clientName} tz={tz} today={today} />}
 
                 {mine && view === "records" && (
                   <div className="space-y-3">
@@ -204,6 +216,7 @@ export function CarePlans({ clientId, clientName }: { clientId: string; clientNa
       {plan && mine && open?.kind === "focus" && <FocusDialog planId={plan.id} focus={open.focus} onClose={() => setOpen(null)} onSaved={refresh} />}
       {plan && mine && open?.kind === "goal" && <GoalDialog planId={plan.id} focus={mine.focus} focusId={open.focusId} goal={open.goal} onClose={() => setOpen(null)} onSaved={refresh} />}
       {plan && mine && open?.kind === "task" && <TaskDialog planId={plan.id} goals={mine.goals} goalId={open.goalId} task={open.task} onClose={() => setOpen(null)} onSaved={refresh} />}
+      {plan && mine && open?.kind === "strategy" && <StrategyDialog planId={plan.id} goals={mine.goals} goalId={open.goalId} strategy={open.strategy} onClose={() => setOpen(null)} onSaved={refresh} />}
       {plan && open?.kind === "enable" && <EnableDialog plan={plan} onClose={() => setOpen(null)} onSaved={refresh} />}
       {plan && open?.kind === "review" && <ReviewDialog plan={plan} today={today} onClose={() => setOpen(null)} onSaved={refresh} />}
     </div>

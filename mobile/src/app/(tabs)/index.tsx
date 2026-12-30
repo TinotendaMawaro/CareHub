@@ -31,6 +31,9 @@ export function clientNames(s: ShiftRow): string {
   return s.shift_clients.map((c) => `${c.clients?.first_name ?? ''} ${c.clients?.last_name ?? ''}`.trim()).filter(Boolean).join(', ');
 }
 
+/** What this worker may do with an open shift. Missing on an older database, where every open shift is simply first come, first served. */
+type OpenInfo = { shift_id: string; needs_approval: boolean; filled: boolean; my_state: 'applied' | 'waitlisted' | null; missing: string[] | null };
+
 function statusPill(s: ShiftRow, mine?: ShiftRow['shift_workers'][number]) {
   if (s.approval_status === 'rejected') return <Pill text="Needs attention" tone="danger" />;
   if (!mine?.clock_in_time && s.me?.[0]?.confirmation === 'pending') return <Pill text="Please confirm" tone="warn" />;
@@ -47,6 +50,8 @@ export default function MyShifts() {
   const { me, org } = useSession();
   const [rows, setRows] = useState<ShiftRow[]>([]);
   const [open, setOpen] = useState<ShiftRow[]>([]);
+  const [info, setInfo] = useState<Map<string, OpenInfo> | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
@@ -56,12 +61,15 @@ export default function MyShifts() {
     const query = (cols: string) => supabase
       .from('shifts').select(cols).eq('deleted', false).neq('status', 'Cancelled')
       .gte('end_time', from).lte('start_time', to).order('start_time');
-    let { data, error } = await query(SHIFT_SELECT + SHIFT_SELECT_EXTRA);
+    const [first, mayTake] = await Promise.all([query(SHIFT_SELECT + SHIFT_SELECT_EXTRA), supabase.rpc('open_shifts_for_me')]);
+    let { data, error } = first;
     if (error) ({ data, error } = await query(SHIFT_SELECT));
     if (error) Alert.alert('Could not load shifts', error.message);
     const all = (data ?? []) as unknown as ShiftRow[];
     setRows(all.filter((s) => s.shift_workers.length > 0));
-    setOpen(all.filter((s) => s.shift_workers.length === 0 && s.shift_publish_state === 'offered'));
+    const rules = mayTake.error ? null : new Map(((mayTake.data ?? []) as OpenInfo[]).map((o) => [o.shift_id, o]));
+    setInfo(rules);
+    setOpen(all.filter((s) => s.shift_workers.length === 0 && (rules ? rules.has(s.id) : s.shift_publish_state === 'offered')));
     setLoaded(true);
   }, []);
 
@@ -74,15 +82,26 @@ export default function MyShifts() {
     return () => { void supabase.removeChannel(ch); };
   }, [load]);
 
-  async function accept(s: ShiftRow) {
+  async function act(s: ShiftRow, fn: string, failed: string) {
+    setBusyId(s.id);
     try {
-      await rpc('accept_offered_shift', { p_shift: s.id });
-      await load();
+      await rpc(fn, { p_shift: s.id });
     } catch (e) {
-      Alert.alert('Could not take this shift', parseError(e).message);
-      await load();
+      Alert.alert(failed, parseError(e).message);
     }
+    await load();
+    setBusyId(null);
   }
+  const openButton = (s: ShiftRow) => {
+    const o = info?.get(s.id);
+    if (o?.my_state) return <Button title={o.my_state === 'waitlisted' ? 'Leave the waitlist' : 'Withdraw'} kind="outline" loading={busyId === s.id} onPress={() => act(s, 'withdraw_application', 'Could not withdraw')} style={{ marginTop: 6 }} />;
+    return <Button title={o?.filled ? 'Join the waitlist' : o?.needs_approval ? 'Ask for this shift' : 'Take this shift'} loading={busyId === s.id} onPress={() => act(s, o ? 'apply_for_shift' : 'accept_offered_shift', 'Could not take this shift')} style={{ marginTop: 6 }} />;
+  };
+  const openPill = (s: ShiftRow) => {
+    const o = info?.get(s.id);
+    if (o?.my_state) return <Pill text={o.my_state === 'waitlisted' ? 'On the waitlist' : 'Waiting for the office'} tone="warn" />;
+    return o?.filled ? <Pill text="Taken" tone="muted" /> : <Pill text="Open" tone="brand" />;
+  };
 
   const today = localDate(new Date(), org.timezone);
   const live = rows.filter((s) => s.shift_workers.some((w) => w.clock_in_time && !w.clock_out_time));
@@ -117,7 +136,7 @@ export default function MyShifts() {
                 <Text style={{ flex: 1, fontSize: 16, fontWeight: '700', color: colors.text }}>
                   {formatDay(s.start_time, org.timezone)} {formatTime(s.start_time, org.timezone)}-{formatTime(s.end_time, org.timezone)}
                 </Text>
-                {'open' in section ? <Pill text="Open" tone="brand" /> : statusPill(s, mine)}
+                {'open' in section ? openPill(s) : statusPill(s, mine)}
               </View>
               <Text style={{ color: colors.text }} numberOfLines={2}>{clientNames(s) || 'Client'}</Text>
               <Muted>
@@ -134,7 +153,10 @@ export default function MyShifts() {
               )}
               {s.reject_reason && <Text style={{ color: colors.danger }}>Office: {s.reject_reason}</Text>}
               {'open' in section ? (
-                <Button title="Take this shift" onPress={() => accept(s)} style={{ marginTop: 6 }} />
+                <>
+                  {!!info?.get(s.id)?.missing?.length && <Muted>You do not have: {info.get(s.id)!.missing!.join(', ')}</Muted>}
+                  {openButton(s)}
+                </>
               ) : (
                 <Button title={mine?.clock_in_time && !mine.clock_out_time ? 'Open shift' : s.me?.[0]?.confirmation === 'pending' ? 'Confirm or decline' : 'View'} kind={s.me?.[0]?.confirmation === 'pending' && !mine?.clock_in_time ? 'primary' : 'outline'} onPress={() => router.push({ pathname: '/shift/[id]', params: { id: s.id } })} style={{ marginTop: 6 }} />
               )}

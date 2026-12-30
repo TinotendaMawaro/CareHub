@@ -376,7 +376,7 @@ export default function ShiftTable({
   async function handlePublish(shiftId: string) {
     setPublishingIds((prev) => new Set(prev).add(shiftId));
     try {
-      const ok = await publishShift(shiftId, user?.id ?? 'admin');
+      const ok = await publishShift(shiftId);
       if (ok) {
         await logActivity(shiftId, 'published');
         toast({ title: 'Shift published', description: 'Eligible workers will be notified.' });
@@ -1326,17 +1326,8 @@ export default function ShiftTable({
                 {suggestions.map((w) => (
                   <Card key={w.caregiverId} className="border-l-4 border-l-green-400">
                     <CardContent className="p-3 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-medium">{w.name}</p>
-                        <Badge variant="secondary" className="text-xs">score {w.score}</Badge>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {w.inducted && <Badge className="bg-green-100 text-green-800 text-xs">Inducted</Badge>}
-                        {w.preferred && <Badge className="bg-blue-100 text-blue-800 text-xs">Preferred</Badge>}
-                        <Badge variant="outline" className="text-xs">{w.availability}</Badge>
-                        <Badge variant="outline" className="text-xs">{w.hoursThisWeek.toFixed(1)} h this week</Badge>
-                        {w.distanceKm !== null && <Badge variant="outline" className="text-xs">{w.distanceKm.toFixed(1)} km away</Badge>}
-                      </div>
+                      <p className="text-sm font-medium">{w.name}</p>
+                      <ul className="space-y-0.5 text-xs text-muted-foreground">{w.reasons.map((r) => <li key={r} className={r.startsWith("Missing") ? "text-amber-800 dark:text-amber-300" : undefined}>{r}</li>)}</ul>
                       <Button
                         size="sm"
                         className="w-full"

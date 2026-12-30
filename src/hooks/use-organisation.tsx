@@ -25,6 +25,8 @@ const DEFAULT_ORG: Organisation = {
   minuteInterval: 15,
   showTypeTags: true,
   clockInNeedToKnow: false,
+  matchDefault: "none",
+  matchEditors: "admin",
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -58,6 +60,8 @@ export function mapOrganisation(r: any): Organisation {
     minuteInterval: ([1, 5, 15].includes(Number(r.minute_interval)) ? Number(r.minute_interval) : 15) as 1 | 5 | 15,
     showTypeTags: r.show_type_tags ?? true,
     clockInNeedToKnow: !!r.clock_in_need_to_know,
+    matchDefault: r.match_default ?? "none",
+    matchEditors: r.match_editors ?? "admin",
   };
 }
 
@@ -72,7 +76,7 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     enforceGeofenceOnEnd: "enforce_geofence_on_end", clockInEarlyMinutes: "clock_in_early_minutes",
     requireNoteOnEnd: "require_note_on_end", requireMfa: "require_mfa",
     minuteInterval: "minute_interval", showTypeTags: "show_type_tags",
-    clockInNeedToKnow: "clock_in_need_to_know",
+    clockInNeedToKnow: "clock_in_need_to_know", matchDefault: "match_default", matchEditors: "match_editors",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;

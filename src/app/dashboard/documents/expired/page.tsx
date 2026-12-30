@@ -58,7 +58,7 @@ function ExpiredDocuments() {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold">{kind === "client" ? "Client" : "Staff"} expired documents</h1>
-        <p className="text-sm text-muted-foreground">Choose a person to go to their documents and add a current copy.</p>
+        <p className="text-sm text-muted-foreground">Choose a person to go to their documents and add a current copy.{kind === "caregiver" && <> <Link className="underline" href="/dashboard/smart-match?tab=staff">See staff by qualification</Link></>}</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs value={kind} onValueChange={(v) => router.replace(`/dashboard/documents/expired?tab=${v === "caregiver" ? "staff" : "client"}`, { scroll: false })}>

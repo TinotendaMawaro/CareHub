@@ -1,3 +1,4 @@
+import type { HealthRow, Snapshot } from "./client-health";
 import { supabase } from "@/lib/supabase/client";
 import type { ClientAttention } from "@/lib/client-lifecycle";
 
@@ -21,6 +22,13 @@ export const clientRpc = {
     }),
   archive: (ids: string[]) => call<{ archived: number; removed: number; left_group: number; today: number }>("archive_clients", { p_clients: ids }),
   restore: (ids: string[]) => call<number>("unarchive_clients", { p_clients: ids }),
+  /** Figures behind the health cards. Money arrives as text or number depending on size. */
+  health: async (): Promise<Map<string, HealthRow>> => {
+    const rows = await call<HealthRow[]>("client_health");
+    return new Map(rows.map((r) => [r.client_id, { ...r, unpaid: Number(r.unpaid), overdue: Number(r.overdue) }]));
+  },
+  /** Hands over this week's counts, which are kept only if they are the week's first, and returns recent weeks. */
+  snapshots: (metrics: Record<string, number>) => call<Snapshot[]>("health_snapshots", { p_metrics: metrics }),
   attention: async (): Promise<Map<string, ClientAttention>> => {
     const rows = await call<{ client_id: string; docs_due: number; docs_missing?: number; info_gaps: number; fund_issue: string | null; next_shift_at: string | null; care_issue?: string | null }[]>("client_attention");
     return new Map(rows.map((r) => [r.client_id, { docsDue: r.docs_due, docsMissing: r.docs_missing ?? 0, infoGaps: r.info_gaps, fundIssue: r.fund_issue, nextShiftAt: r.next_shift_at, careIssue: r.care_issue ?? null }]));

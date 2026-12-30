@@ -89,12 +89,12 @@ type Entry = { id?: string; outcome: "done" | "not_done" | null; progress?: numb
 type PlanOnShift = {
   client_id: string; plan_id: string; title: string;
   tasks: { id: string; name: string; mandatory: boolean; entries: Entry[] }[];
-  goals: { id: string; name: string; colour: string; tracking: string; entry: Entry | null }[];
+  goals: { id: string; name: string; colour: string; tracking: string; entry: Entry | null; strategies?: { id: string; name: string; entry: { rating: number; note: string | null; at: string; by: string | null } | null }[] }[];
 };
 const fetchCare = (id: string) => must<PlanOnShift[]>(supabase.rpc("shift_care", { p_shift: id }));
 
 export function ShiftCare({ shiftId, names, tz }: { shiftId: string; names: Map<string, string>; tz: string }) {
-  const plans = useShiftRecord(shiftId, "care_entries", fetchCare)?.filter((p) => p.tasks.length || p.goals.some((g) => g.tracking !== "none"));
+  const plans = useShiftRecord(shiftId, "care_entries", fetchCare)?.filter((p) => p.tasks.length || p.goals.some((g) => g.tracking !== "none" || g.strategies?.length));
   if (!plans?.length) return null;
   const line = (e: Entry) => `${e.by ?? "Staff"} at ${formatTime(e.at, tz)}${e.note ? `: ${e.note}` : ""}`;
   return (
@@ -114,6 +114,9 @@ export function ShiftCare({ shiftId, names, tz }: { shiftId: string; names: Map<
               </div>
             );
           })}
+          {p.goals.flatMap((g) => (g.strategies ?? []).filter((s) => s.entry).map((s) => (
+            <div key={s.id} className="flex items-start gap-2 text-sm"><span aria-hidden className="mt-1 h-3 w-3 shrink-0 rounded-full border-2" style={{ borderColor: g.colour }} /><div className="min-w-0 flex-1">{s.name}<p className="text-xs text-muted-foreground">{entryText({ kind: "strategy", outcome: null, progress: null, rating: s.entry!.rating })}. {s.entry!.by ?? "Staff"} at {formatTime(s.entry!.at, tz)}{s.entry!.note ? `: ${s.entry!.note}` : ""}</p></div></div>
+          )))}
           {p.goals.filter((g) => g.tracking !== "none").map((g) => (
             <div key={g.id} className="flex items-start gap-2 text-sm">
               <span aria-hidden className="mt-1 h-3 w-3 shrink-0 rounded-full" style={{ background: g.colour }} />
