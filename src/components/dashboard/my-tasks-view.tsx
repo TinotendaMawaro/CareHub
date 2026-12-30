@@ -27,7 +27,6 @@ export function MyTasksView() {
     const now = new Date();
     const head = { count: "exact" as const, head: true };
     const week = new Date(now.getTime() + 7 * 86_400_000).toISOString();
-    const horizon = new Date(now.getTime() + EXPIRING_SOON_DAYS * 86_400_000).toISOString().slice(0, 10);
     void Promise.all([
       supabase.from("shifts").select("id", head).eq("deleted", false).eq("status", "Completed").is("approved_at", null),
       supabase.from("documents").select("id", head).eq("archived", false).eq("status", "pending_review"),
@@ -36,18 +35,19 @@ export function MyTasksView() {
       supabase.from("shifts").select("id,start_time,end_time,required_workers,shift_workers(caregiver_id),shift_clients(clients(first_name,last_name))")
         .eq("deleted", false).eq("status", "Scheduled").gte("start_time", now.toISOString()).lt("start_time", week).order("start_time"),
       supabase.from("time_off_requests").select("id", head).eq("status", "Pending"),
-      supabase.from("documents").select("id", head).eq("archived", false).neq("status", "rejected").not("expiry_date", "is", null).lte("expiry_date", horizon),
+      supabase.rpc("document_expiry_summary", { p_days: EXPIRING_SOON_DAYS }),
       supabase.from("shift_notes").select("id", head).eq("follow_up", true).gte("timestamp", new Date(now.getTime() - 14 * 86_400_000).toISOString()),
     ]).then(([approve, docs, onboarding, incidents, upcoming, leave, expiring, followUp]) => {
       if (!alive) return;
       const unfilled = ((upcoming.data ?? []) as unknown as Open[]).filter((s) => s.shift_workers.length < (s.required_workers ?? 1));
       setOpen(unfilled);
+      const due = (expiring.data as { expired: number; expiring: number }[] | null)?.[0];
       setTasks([
         { key: "incidents", title: "Incidents to triage", detail: "Reported and not yet reviewed", count: incidents.count ?? 0, href: "/dashboard/incidents", icon: ShieldAlert, urgent: true },
         { key: "unfilled", title: "Unfilled shifts", detail: "Next 7 days, still need staff", count: unfilled.length, href: "/dashboard/schedule", icon: CalendarX2, urgent: true },
         { key: "approve", title: "Shifts to approve", detail: "Finished, waiting for approval", count: approve.count ?? 0, href: "/dashboard/approvals", icon: CheckCheck },
         { key: "docs", title: "Documents to review", detail: "Uploaded by staff", count: docs.count ?? 0, href: "/dashboard/documents?filter=pending", icon: FileClock },
-        { key: "expiring", title: "Expired or expiring documents", detail: `Within ${EXPIRING_SOON_DAYS} days`, count: expiring.count ?? 0, href: "/dashboard/documents?filter=attention", icon: FileWarning },
+        { key: "expiring", title: "Expired or expiring documents", detail: `Within ${EXPIRING_SOON_DAYS} days`, count: Number(due?.expired ?? 0) + Number(due?.expiring ?? 0), href: "/dashboard/documents?filter=attention", icon: FileWarning },
         { key: "onboarding", title: "Onboarding to check", detail: "Steps submitted by new staff", count: onboarding.count ?? 0, href: "/dashboard/onboarding", icon: ClipboardCheck },
         { key: "leave", title: "Leave requests", detail: "Waiting for a decision", count: leave.count ?? 0, href: "/dashboard?view=leave", icon: Plane },
         { key: "followup", title: "Notes flagged for follow-up", detail: "Last 14 days", count: followUp.count ?? 0, href: "/dashboard/shift-note", icon: Flag },

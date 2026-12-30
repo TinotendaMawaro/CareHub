@@ -1,5 +1,6 @@
 import type {Metadata} from 'next';
 import './globals.css';
+import { AppDialogs } from "@/components/ui/app-dialogs"
 import { Toaster } from "@/components/ui/toaster"
 import { AuthProvider } from '@/hooks/use-auth';
 import { OrganisationProvider } from '@/hooks/use-organisation';
@@ -34,6 +35,7 @@ export default function RootLayout({
             {children}
           </OrganisationProvider>
         </AuthProvider>
+        <AppDialogs />
         <Toaster />
       </body>
     </html>

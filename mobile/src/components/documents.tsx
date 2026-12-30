@@ -3,11 +3,20 @@ import { Muted, Pill, colors } from '@/components/ui';
 import { type Doc, expiryLabel, expiryState } from '@/lib/documents';
 import { supabase } from '@/lib/supabase';
 
-/** Opens a document through a short-lived signed link (the bucket is private). */
-export async function openDocument(doc: Pick<Doc, 'file_path'>) {
+/** Opens a document through a short-lived signed link (the bucket is private). True once it has been handed to the phone. */
+export async function openDocument(doc: Pick<Doc, 'file_path'>): Promise<boolean> {
   const { data, error } = await supabase.storage.from('documents').createSignedUrl(doc.file_path, 300);
-  if (error || !data) return Alert.alert('Could not open the file', error?.message ?? 'Try again.');
-  await Linking.openURL(data.signedUrl);
+  if (error || !data) {
+    Alert.alert('Could not open the file', error?.message ?? 'Try again.');
+    return false;
+  }
+  try {
+    await Linking.openURL(data.signedUrl);
+    return true;
+  } catch {
+    Alert.alert('Could not open the file', 'No app on this phone can open it.');
+    return false;
+  }
 }
 
 export function DocRow({ doc, today, showStatus = true }: { doc: Doc; today: string; showStatus?: boolean }) {

@@ -2,7 +2,8 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pager, usePaged } from "@/components/ui/pager";
-import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Archive, Check, ExternalLink, FileText, FolderOpen, Search, Upload, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,8 +20,10 @@ import { useOrganisation } from "@/hooks/use-organisation";
 import { useToast } from "@/hooks/use-toast";
 import {
   DOC_ACCEPT, DOC_CATEGORIES, DOC_MAX_BYTES, type DocOwnerKind, type DocumentRow,
-  expiryLabel, expiryState, formatBytes, ownerKind, ownerName, storagePath, ymdIn,
+  expiryLabel, expiryState, formatBytes, ownerKind, ownerName, ymdIn,
 } from "@/lib/documents";
+import { useDocumentTypes } from "@/hooks/use-client-documents";
+import { archivedClientIds, openFile, plainError, storeFile } from "@/lib/document-files";
 import { supabase } from "@/lib/supabase/client";
 import { subscribeToTable } from "@/lib/supabase/realtime";
 
@@ -28,24 +31,29 @@ type Person = { id: string; label: string };
 type Filter = "all" | "attention" | "expired" | "expiring" | "pending";
 
 const SELECT = "id,title,category,caregiver_id,client_id,file_path,file_name,mime_type,size_bytes,issue_date,expiry_date,notes,visible_to_staff,status,review_note,archived,created_at,caregivers(name),clients(first_name,last_name)";
+const OWNER_LABEL: Record<DocOwnerKind, string> = { caregiver: "Staff", client: "Client", site: "Facility", organisation: "Organisation" };
 const selectCls = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm shadow-sm";
 
 const OWNER_TABS: { value: DocOwnerKind | "all"; label: string }[] = [
   { value: "all", label: "All" },
   { value: "caregiver", label: "Staff" },
   { value: "client", label: "Clients" },
+  { value: "site", label: "Facilities" },
   { value: "organisation", label: "Organisation" },
 ];
 
 function DocumentsHub() {
   const params = useSearchParams();
+  const router = useRouter();
+  const person = params.get("person");
   const { org } = useOrganisation();
   const { toast } = useToast();
   const today = ymdIn(new Date(), org.timezone);
 
   const [docs, setDocs] = useState<DocumentRow[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [tab, setTab] = useState<DocOwnerKind | "all">("all");
+  const [tab, setTab] = useState<DocOwnerKind | "all">(OWNER_TABS.find((t) => t.value === params.get("tab"))?.value ?? "all");
+  const [archivedClients, setArchivedClients] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<Filter>((params.get("filter") as Filter) || "all");
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -53,7 +61,11 @@ function DocumentsHub() {
   const [rejecting, setRejecting] = useState<DocumentRow | null>(null);
 
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from("documents").select(SELECT).order("created_at", { ascending: false }).limit(1000);
+    void archivedClientIds().then(setArchivedClients);
+    const query = (columns: string) => supabase.from("documents").select(columns).order("created_at", { ascending: false }).limit(1000);
+    let { data, error } = await query(`${SELECT},site_id,sites(name)`);
+    // A database without the facilities update.
+    if (error) ({ data, error } = await query(SELECT));
     if (error) toast({ title: "Could not load documents", description: error.message, variant: "destructive" });
     setDocs((data ?? []) as unknown as DocumentRow[]);
     setLoaded(true);
@@ -64,11 +76,13 @@ function DocumentsHub() {
     return subscribeToTable("documents", () => void load());
   }, [load]);
 
-  const live = useMemo(() => docs.filter((d) => d.archived === showArchived), [docs, showArchived]);
+  // Documents of archived clients are kept with the archived files, and never need chasing.
+  const isArchived = useCallback((d: DocumentRow) => d.archived || (!!d.client_id && archivedClients.has(d.client_id)), [archivedClients]);
+  const live = useMemo(() => docs.filter((d) => isArchived(d) === showArchived), [docs, isArchived, showArchived]);
   const counts = useMemo(() => {
     const c = { expired: 0, expiring: 0, pending: 0 };
     for (const d of docs) {
-      if (d.archived) continue;
+      if (isArchived(d)) continue;
       if (d.status === "pending_review") c.pending++;
       if (d.status === "rejected") continue;
       const s = expiryState(d.expiry_date, today);
@@ -76,11 +90,12 @@ function DocumentsHub() {
       if (s === "expiring") c.expiring++;
     }
     return c;
-  }, [docs, today]);
+  }, [docs, isArchived, today]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return live.filter((d) => {
+      if (person && d.caregiver_id !== person && d.client_id !== person) return false;
       if (tab !== "all" && ownerKind(d) !== tab) return false;
       const s = expiryState(d.expiry_date, today);
       if (filter === "pending" && d.status !== "pending_review") return false;
@@ -90,12 +105,12 @@ function DocumentsHub() {
       if (q && ![d.title, d.category, d.file_name, ownerName(d)].some((v) => v.toLowerCase().includes(q))) return false;
       return true;
     });
-  }, [live, tab, filter, search, today]);
+  }, [live, person, tab, filter, search, today]);
+  const personName = person ? docs.filter((d) => d.caregiver_id === person || d.client_id === person).map(ownerName)[0] ?? "This person" : null;
 
   async function open(d: DocumentRow) {
-    const { data, error } = await supabase.storage.from("documents").createSignedUrl(d.file_path, 300);
-    if (error || !data) return toast({ title: "Could not open the file", description: error?.message, variant: "destructive" });
-    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    try { await openFile(d); }
+    catch (e) { toast({ title: "Could not open the file", description: plainError(e), variant: "destructive" }); }
   }
 
   async function update(d: DocumentRow, patch: Partial<DocumentRow>, done: string) {
@@ -123,8 +138,17 @@ function DocumentsHub() {
           <h1 className="text-2xl font-semibold">Documents</h1>
           <p className="text-sm text-muted-foreground">Worker checks and certificates, client plans and agreements, and your policies, with expiry tracking.</p>
         </div>
-        <Button onClick={() => setUploadOpen(true)}><Upload className="mr-1 h-4 w-4" />Upload document</Button>
+        <div className="flex flex-wrap gap-2">
+          {tab === "client" && <Button variant="outline" asChild><Link href="/dashboard/documents/types">Client document types</Link></Button>}
+          <Button onClick={() => setUploadOpen(true)}><Upload className="mr-1 h-4 w-4" />Upload document</Button>
+        </div>
       </div>
+      {personName && (
+        <div className="flex items-center gap-2 text-sm">
+          <span>Showing documents for <b>{personName}</b></span>
+          <Button size="sm" variant="ghost" onClick={() => router.replace("/dashboard/documents")}><X className="mr-1 h-3.5 w-3.5" />Show everyone</Button>
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3">
         {chip("expired", "Expired", counts.expired, "text-destructive")}
@@ -183,9 +207,9 @@ function DocumentsHub() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <p className="text-sm">{ownerName(d)}</p>
+                          {d.client_id || d.site_id ? <Link className="text-sm hover:underline" href={d.client_id ? `/dashboard/clients/${d.client_id}?tab=documents` : `/dashboard/facilities/${d.site_id}?tab=documents`}>{ownerName(d)}</Link> : <p className="text-sm">{ownerName(d)}</p>}
                           <p className="text-xs text-muted-foreground">
-                            {kind === "caregiver" ? "Staff" : kind === "client" ? "Client" : "Organisation"}
+                            {OWNER_LABEL[kind]}
                             {kind !== "caregiver" && d.visible_to_staff ? " · shared with workers" : ""}
                           </p>
                         </TableCell>
@@ -261,7 +285,7 @@ function UploadDialog({
 }: { open: boolean; onOpenChange: (o: boolean) => void; defaultKind: DocOwnerKind; onDone: () => Promise<void> }) {
   const { toast } = useToast();
   const [kind, setKind] = useState<DocOwnerKind>(defaultKind);
-  const [people, setPeople] = useState<{ caregiver: Person[]; client: Person[] }>({ caregiver: [], client: [] });
+  const [people, setPeople] = useState<{ caregiver: Person[]; client: Person[]; site: Person[] }>({ caregiver: [], client: [], site: [] });
   const [ownerId, setOwnerId] = useState("");
   const [category, setCategory] = useState(DOC_CATEGORIES[defaultKind][0]);
   const [title, setTitle] = useState("");
@@ -281,12 +305,21 @@ function UploadDialog({
     void Promise.all([
       supabase.from("caregivers").select("id,name").order("name"),
       supabase.from("clients").select("id,first_name,last_name").order("first_name"),
-    ]).then(([cg, cl]) => setPeople({
+      supabase.from("sites").select("id,name").eq("active", true).order("name"),
+    ]).then(([cg, cl, st]) => setPeople({
+      site: (st.data ?? []).map((r: any) => ({ id: r.id, label: r.name })),
       caregiver: (cg.data ?? []).map((r: any) => ({ id: r.id, label: r.name })),
       client: (cl.data ?? []).map((r: any) => ({ id: r.id, label: [r.first_name, r.last_name].filter(Boolean).join(" ") })),
     }));
   }, [open, defaultKind]);
 
+  const { types } = useDocumentTypes();
+  const categories = kind === "client" && types.length > 0 ? types.map((t) => t.name) : DOC_CATEGORIES[kind];
+  const type = kind === "client" ? types.find((t) => t.name === category) : undefined;
+  // Sharing follows the chosen type, so an office-only kind of document is never shared by accident.
+  const sharedByDefault = type ? type.visible_to_staff : true;
+  useEffect(() => { setVisible(sharedByDefault); }, [open, category, kind, sharedByDefault]);
+  useEffect(() => { if (kind === "client" && types.length > 0 && !types.some((t) => t.name === category)) setCategory(types[0].name); }, [kind, types, category]);
   const changeKind = (k: DocOwnerKind) => { setKind(k); setOwnerId(""); setCategory(DOC_CATEGORIES[k][0]); };
   const badDates = !!issue && !!expiry && expiry < issue;
   const ready = !!file && (kind === "organisation" || !!ownerId) && !badDates && !busy;
@@ -295,27 +328,24 @@ function UploadDialog({
     if (!file) return;
     if (file.size > DOC_MAX_BYTES) return toast({ title: "File is over 20 MB", variant: "destructive" });
     setBusy(true);
-    const path = storagePath("office", file.name);
     try {
-      const up = await supabase.storage.from("documents").upload(path, file, { contentType: file.type || undefined, upsert: false });
-      if (up.error) throw up.error;
+      const stored = await storeFile(file);
       const { error } = await supabase.from("documents").insert({
         title: title.trim() || category,
         category,
         caregiver_id: kind === "caregiver" ? ownerId : null,
         client_id: kind === "client" ? ownerId : null,
-        file_path: path,
-        file_name: file.name,
-        mime_type: file.type || null,
-        size_bytes: file.size,
+        ...(kind === "site" ? { site_id: ownerId } : {}),
+        ...stored,
         issue_date: issue || null,
         expiry_date: expiry || null,
         notes: notes.trim() || null,
-        visible_to_staff: kind === "caregiver" ? false : visible,
+        visible_to_staff: kind === "caregiver" ? false : visible || !!type?.requires_signature,
+        ...(type?.requires_signature ? { requires_signature: true } : {}),
         status: "approved",
       });
       if (error) {
-        await supabase.storage.from("documents").remove([path]);
+        await supabase.storage.from("documents").remove([stored.file_path]);
         throw error;
       }
       toast({ title: "Document uploaded" });
@@ -341,12 +371,13 @@ function UploadDialog({
             <select className={selectCls} value={kind} onChange={(e) => changeKind(e.target.value as DocOwnerKind)}>
               <option value="caregiver">A staff member</option>
               <option value="client">A client</option>
+              <option value="site">A facility</option>
               <option value="organisation">The organisation</option>
             </select>
           </div>
           {kind !== "organisation" ? (
             <div>
-              <Label>{kind === "caregiver" ? "Staff" : "Client"}</Label>
+              <Label>{OWNER_LABEL[kind]}</Label>
               <select className={selectCls} value={ownerId} onChange={(e) => setOwnerId(e.target.value)} aria-label="Owner">
                 <option value="">Choose...</option>
                 {people[kind].map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
@@ -356,7 +387,7 @@ function UploadDialog({
           <div>
             <Label>Category</Label>
             <select className={selectCls} value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
-              {DOC_CATEGORIES[kind].map((c) => <option key={c}>{c}</option>)}
+              {categories.map((c) => <option key={c}>{c}</option>)}
             </select>
           </div>
           <div><Label>Title</Label><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={category} /></div>
@@ -375,11 +406,11 @@ function UploadDialog({
           </div>
           {kind !== "caregiver" && (
             <label className="flex items-start gap-2 text-sm sm:col-span-2">
-              <Checkbox checked={visible} onCheckedChange={(v) => setVisible(!!v)} />
+              <Checkbox checked={visible || !!type?.requires_signature} disabled={!!type?.requires_signature} onCheckedChange={(v) => setVisible(!!v)} />
               <span>
                 <b>Share with staff</b><br />
                 <span className="text-muted-foreground">
-                  {kind === "client" ? "Workers on this client's team, or rostered with them in the next two weeks, can read it in the app." : "Every staff member can read it in the app."}
+                  {kind === "client" ? `Staff on this client's team, or rostered with them in the next two weeks, can read it in the app${type?.requires_signature ? " and must sign it" : ""}.` : kind === "site" ? "Staff rostered at this facility can open it from their shift." : "Every staff member can read it in the app."}
                 </span>
               </span>
             </label>

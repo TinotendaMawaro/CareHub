@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog, promptDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban, Check, CheckCircle2, Circle, Clock3, Copy, Gift, History, Lock, MapPin, Receipt, RotateCcw,
@@ -17,15 +18,19 @@ import CreateShiftsDialog from "@/components/shifts/create-shifts-dialog";
 import { CancelShiftDialog } from "@/components/shifts/cancel-shift-dialog";
 import { ShiftSetupFields, setupFromShift, setupToDetails, type SetupValue } from "@/components/shifts/shift-setup-fields";
 import { ProgressNote, ShiftAttachments, ShiftCharges, ShiftSignatures, ShiftTrips, WorkerTimes } from "@/components/shifts/shift-extras";
+import { ShiftClientBilling, UnfundedBanner, useShiftFunding } from "@/components/billing/shift-client-billing";
 import { useToast } from "@/hooks/use-toast";
+import { ShiftCare, ShiftFacility, ShiftForms } from "@/components/shifts/shift-care";
 import { useCatalog } from "@/hooks/use-catalog";
 import { useClients } from "@/hooks/use-clients";
+import { isBookable } from "@/lib/client-lifecycle";
 import { useCaregivers } from "@/hooks/use-caregivers";
 import { useOrganisation } from "@/hooks/use-organisation";
 import { useShiftTypes } from "@/hooks/use-shift-types";
 import { supabase } from "@/lib/supabase/client";
 import { subscribeToTable } from "@/lib/supabase/realtime";
 import { formatTime, formatWhen, isoToZonedInput, money, zonedToIso } from "@/lib/format";
+import { facilityApi } from "@/lib/facilities";
 import { NDIS_CANCEL_REASONS, parseRpcError, shiftRpc, type Scope } from "@/lib/shift-rpc";
 import { resolveShiftType, readableOn } from "@/lib/shift-type";
 import { findWorkerSuggestions, type WorkerSuggestion } from "@/lib/shiftApi";
@@ -54,9 +59,11 @@ const ACTIONS: Record<string, string> = {
   shift_confirmed: "Staff confirmed",
   shift_declined: "Staff declined",
   worker_times_set: "Staff times changed",
+  billing_changed: "Billing changed",
   charge_added: "Charge added",
   charge_removed: "Charge removed",
   note_edited: "Progress note corrected",
+  shift_site_changed: "Facility changed",
 };
 const FIELD_LABELS: Record<string, string> = {
   shift_type_id: "type", bonus_amount: "bonus", planned_break_minutes: "break", break_paid: "break pay",
@@ -95,6 +102,7 @@ export default function ShiftDetailSheet({
   const [payEstimate, setPayEstimate] = useState<Record<string, number>>({});
   const [chargesTotal, setChargesTotal] = useState(0);
   const [invoiceSent, setInvoiceSent] = useState(false);
+  const [fundingKey, setFundingKey] = useState(0);
   const [editors, setEditors] = useState<Map<string, string>>(new Map());
   const formKeys = useRef<{ when?: string; edit?: string; setup?: string }>({});
   // Opening or closing the sheet discards unsaved edits. Declared before the loading effect so it runs first.
@@ -103,6 +111,7 @@ export default function ShiftDetailSheet({
 
   const tz = org.timezone;
   const step = org.minuteInterval * 60;
+  const funding = useShiftFunding(shiftId, shift ? `${shift.modified_at}|${chargesTotal}|${fundingKey}` : null);
 
   const load = useCallback(async () => {
     if (!shiftId) return;
@@ -220,7 +229,8 @@ export default function ShiftDetailSheet({
   const tasks = useMemo(() => [...(shift?.shift_tasks ?? [])].sort((a: any, b: any) => a.sort - b.sort), [shift]);
   const tasksDone = tasks.filter((t: any) => t.done_at).length;
   const firstClient = shift?.shift_clients?.[0]?.clients;
-  const addressHint = shift?.sites?.address || firstClient?.address || "";
+  const clientNames = new Map<string, string>((shift?.shift_clients ?? []).map((c: any) => [c.client_id, `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim()]));
+  const addressHint = (shift?.use_site_address !== false && shift?.sites?.address) || firstClient?.address || "";
 
   const staffCost = (shift?.shift_workers ?? []).reduce(
     (a: number, w: any) => a + (approved ? Number(w.pay_amount ?? 0) : payEstimate[w.caregiver_id] ?? 0), 0,
@@ -265,6 +275,7 @@ export default function ShiftDetailSheet({
     workerIds,
     copy: {
       siteId: shift.site_id,
+      useSiteAddress: shift.use_site_address !== false,
       ratio: shift.ratio,
       family: shift.support_family,
       geofence: shift.geofence_required,
@@ -313,7 +324,10 @@ export default function ShiftDetailSheet({
                         variant="outline"
                         disabled={busy}
                         className="text-destructive hover:text-destructive"
-                        onClick={() => window.confirm(inSeries && scope !== "this" ? "Delete these shifts?" : "Delete this shift?") && run("Deleted", async () => { await shiftRpc.remove(shift.id, scope); onClose(); })}
+                        onClick={async () => {
+                          if (!(await confirmDialog({ title: inSeries && scope !== "this" ? "Delete these shifts?" : "Delete this shift?", confirmLabel: "Delete", destructive: true }))) return;
+                          void run("Deleted", async () => { await shiftRpc.remove(shift.id, scope); onClose(); });
+                        }}
                       >
                         <Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete{inSeries && scope !== "this" ? ` (${scope === "all" ? "whole series" : "this and following"})` : ""}
                       </Button>
@@ -345,6 +359,7 @@ export default function ShiftDetailSheet({
                   {shift.cancelled_at && <p className="text-xs opacity-70">{formatWhen(shift.cancelled_at, tz)}</p>}
                 </div>
               )}
+              <UnfundedBanner rows={funding} names={clientNames} />
               {shift.pricing_warning && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">Pricing: {shift.pricing_warning}</p>}
               {shift.reject_reason && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">Sent back: {shift.reject_reason}</p>}
 
@@ -403,7 +418,7 @@ export default function ShiftDetailSheet({
                       <div className="flex gap-2">
                         <select aria-label="Add a client" className={selectCls} value={addClient} onChange={(e) => setAddClient(e.target.value)}>
                           <option value="">Add a client (group shift)</option>
-                          {clients.filter((c) => !clientIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
+                          {clients.filter((c) => isBookable(c) && !clientIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
                         </select>
                         <Button size="sm" aria-label="Add client" disabled={!addClient || busy} onClick={() => run("Client added", async () => { await shiftRpc.addClient(shift.id, addClient, scope); setAddClient(""); })}><UserPlus className="h-4 w-4" /></Button>
                       </div>
@@ -411,7 +426,7 @@ export default function ShiftDetailSheet({
                   </section>
 
                   <section className="space-y-2">
-                    <h3 className="text-sm font-semibold">Staff ({workerIds.length} of {shift.required_workers})</h3>
+                    <h3 className="text-sm font-semibold">Staff ({workerIds.length} of {shift.required_workers ?? 1})</h3>
                     {(shift.shift_workers ?? []).map((w: any) => (
                       <div key={w.caregiver_id} className="space-y-2 rounded-md border p-2 text-sm">
                         <div className="flex items-center justify-between">
@@ -429,6 +444,7 @@ export default function ShiftDetailSheet({
                           {w.clock_out_time ? ` | Out ${formatTime(w.clock_out_time, tz)} | ${Number(w.hours_worked ?? 0).toFixed(2)} h` : ""}
                           {w.break_minutes ? ` | ${w.break_minutes} min break` : ""}
                           {approved && w.pay_amount != null ? ` | Pay ${money(w.pay_amount)}` : ""}
+                          {w.need_to_know_read_at && <span className="block text-emerald-700 dark:text-emerald-300">Read the need-to-know at {formatTime(w.need_to_know_read_at, tz)}</span>}
                         </div>
                         {(workerIds.length > 1 || w.planned_start) && (
                           <WorkerTimes
@@ -489,6 +505,16 @@ export default function ShiftDetailSheet({
                       <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Offered to the team", () => shiftRpc.publish(shift.id))}>Offer to staff</Button>
                     )}
                   </section>
+
+                  <ShiftFacility
+                    key={`${shift.id}|${shift.site_id}|${shift.use_site_address}`}
+                    shift={shift} clientAddress={firstClient?.address} editable={!!setupEditable} busy={busy} scopePicker={scopePicker || null}
+                    onSave={(site, useAddress) => run("Facility changed", async () => {
+                      const ids = await idsInScope();
+                      const n = await facilityApi.setShiftSite(ids, site, useAddress);
+                      if (n < ids.length) toast({ title: `${ids.length - n} shift(s) were not changed`, description: "They are approved or deleted." });
+                    })}
+                  />
 
                   <section className="space-y-3 rounded-xl border p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -585,7 +611,10 @@ export default function ShiftDetailSheet({
                     ))}
                   </section>
 
+                  <ShiftClientBilling shiftId={shift.id} date={shift.date} rows={funding} names={clientNames} onSaved={() => { setFundingKey((k) => k + 1); void load(); onChanged?.(); }} />
+
                   <ShiftCharges
+                    key={fundingKey}
                     shiftId={shift.id}
                     clients={(shift.shift_clients ?? []).map((c: any) => ({ id: c.client_id, name: `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim() }))}
                     items={items}
@@ -624,6 +653,8 @@ export default function ShiftDetailSheet({
                       ))}
                     </section>
                   )}
+                  <ShiftCare shiftId={shift.id} names={clientNames} tz={tz} />
+                  <ShiftForms shiftId={shift.id} tz={tz} />
                   <section className="space-y-2">
                     <h3 className="text-sm font-semibold">Shift notes ({notes.length})</h3>
                     {notes.length === 0 && <p className="text-sm text-muted-foreground">No notes yet. Staff add them from the app during the shift.</p>}
@@ -674,13 +705,13 @@ export default function ShiftDetailSheet({
                         try { await shiftRpc.approve(shift.id); }
                         catch (e) {
                           const { code, message } = parseRpcError(e);
-                          if ((code === "not_complete" || code === "not_clocked") && window.confirm(`${message}\n\nApprove using the scheduled times instead?`)) await shiftRpc.approve(shift.id, true);
+                          if ((code === "not_complete" || code === "not_clocked") && await confirmDialog({ title: "Approve using the scheduled times?", description: message, confirmLabel: "Approve" })) await shiftRpc.approve(shift.id, true);
                           else throw e;
                         }
                       })}><Check className="mr-1 h-4 w-4" />Approve</Button>
                       {shift.status === "Completed" && (
-                        <Button variant="outline" disabled={busy} onClick={() => {
-                          const r = window.prompt("What needs fixing?");
+                        <Button variant="outline" disabled={busy} onClick={async () => {
+                          const r = await promptDialog({ title: "What needs fixing?", confirmLabel: "Send back" });
                           if (r) void run("Sent back to staff", () => shiftRpc.reject(shift.id, r));
                         }}><X className="mr-1 h-4 w-4" />Send back</Button>
                       )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -147,7 +148,7 @@ export default function ClientScheduleModal({
   };
 
   const handleDeleteShift = async (shiftId: string) => {
-    if (confirm("Are you sure you want to delete this shift?")) {
+    if (await confirmDialog({ title: "Delete this shift?", confirmLabel: "Delete", destructive: true })) {
       try {
         await deleteShift(shiftId);
         toast({

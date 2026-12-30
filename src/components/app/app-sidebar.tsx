@@ -4,9 +4,9 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  BarChart3, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
-  DollarSign, FileText, FolderOpen, HeartHandshake, LayoutDashboard, LogOut, MessageSquare, Receipt,
-  Search, Settings, ShieldAlert, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield,
+  BarChart3, Building2, CalendarDays, CalendarRange, CheckCheck, ChevronDown, ChevronsUpDown, ClipboardCheck, Clock,
+  DollarSign, FileText, FileWarning, Files, FolderOpen, HeartHandshake, LayoutDashboard, LogOut, MessageSquare, Receipt,
+  Search, Settings, ShieldAlert, Target, UserCog, UserRound, Users, Wallet, Briefcase, LineChart, Shield,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ import { useNavCounts } from "@/hooks/use-nav-counts";
 import { initials } from "@/lib/avatar";
 import { ROLE_LABEL } from "@/lib/roles";
 
-type CountKey = "approvals" | "incidents" | "chat" | "onboarding" | "documents";
+type CountKey = "approvals" | "incidents" | "chat" | "onboarding" | "documents" | "expiredStaff" | "expiredClients";
 type Leaf = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: CountKey; adminOnly?: boolean };
 type Section = { id: string; label: string; icon: React.ComponentType<{ className?: string }>; items: Leaf[] };
 
@@ -47,6 +47,8 @@ const SECTIONS: Section[] = [
     items: [
       { href: "/dashboard/clients", label: "Clients", icon: Users },
       { href: "/dashboard/caregivers", label: "Staff", icon: HeartHandshake },
+      { href: "/dashboard/facilities", label: "Facilities", icon: Building2 },
+      { href: "/dashboard/goals", label: "Care goals", icon: Target },
       { href: "/dashboard/onboarding", label: "Onboarding", icon: ClipboardCheck, badge: "onboarding" },
       { href: "/dashboard/users", label: "Users & access", icon: UserCog },
     ],
@@ -59,6 +61,9 @@ const SECTIONS: Section[] = [
     id: "documentation", label: "Documentation", icon: FolderOpen,
     items: [
       { href: "/dashboard/documents", label: "Document hub", icon: FolderOpen, badge: "documents" },
+      { href: "/dashboard/documents/expired?tab=staff", label: "Staff expired", icon: FileWarning, badge: "expiredStaff" },
+      { href: "/dashboard/documents/expired?tab=client", label: "Client expired", icon: FileWarning, badge: "expiredClients" },
+      { href: "/dashboard/documents/types", label: "Client document types", icon: Files },
       { href: "/dashboard/shift-note", label: "Shift notes", icon: FileText },
       { href: "/dashboard/incidents", label: "Incidents", icon: ShieldAlert, badge: "incidents" },
     ],
@@ -68,6 +73,7 @@ const SECTIONS: Section[] = [
     items: [
       { href: "/dashboard/timesheets", label: "Timesheets", icon: Clock },
       { href: "/dashboard/invoices", label: "Invoices", icon: Receipt },
+      { href: "/dashboard/reports/missing-funds", label: "Missing funds", icon: Wallet },
       { href: "/dashboard/pricing", label: "Prices & pay", icon: DollarSign },
     ],
   },
@@ -79,6 +85,7 @@ const SECTIONS: Section[] = [
     id: "admin", label: "Admin", icon: Settings,
     items: [
       { href: "/dashboard/settings?tab=organisation", label: "Organisation", icon: Settings },
+      { href: "/dashboard/settings?tab=clients", label: "Client information", icon: ClipboardCheck },
       { href: "/dashboard/settings?tab=roles", label: "Roles & permissions", icon: Shield },
       { href: "/dashboard/settings?tab=security", label: "Security", icon: ShieldAlert },
       { href: "/dashboard/settings?tab=terms", label: "Policies & terms", icon: FileText },
@@ -100,19 +107,21 @@ function readOpen(): Record<string, boolean> {
 function matches(href: string, pathname: string, tab: string | null): boolean {
   const [path, query] = href.split("?");
   if (path === "/dashboard") return pathname === "/dashboard";
+  // The hub has pages of its own underneath, each with its own menu entry.
+  if (path === "/dashboard/documents" || path === "/dashboard/reports") return pathname === path;
   if (!pathname.startsWith(path)) return false;
   if (!query) return true;
   const want = new URLSearchParams(query).get("tab");
   return (tab ?? "organisation") === want;
 }
 
-function CountPill({ n, muted }: { n: number; muted?: boolean }) {
+function CountPill({ n, muted, alert }: { n: number; muted?: boolean; alert?: boolean }) {
   if (n <= 0) return null;
   return (
     <span
       className={cn(
         "ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums",
-        muted ? "bg-sidebar-accent text-sidebar-foreground/80" : "bg-primary text-primary-foreground",
+        alert ? "bg-destructive text-destructive-foreground" : muted ? "bg-sidebar-accent text-sidebar-foreground/80" : "bg-primary text-primary-foreground",
       )}
     >
       {n > 99 ? "99+" : n}
@@ -246,7 +255,7 @@ function SidebarInner() {
                         {items.map((i) => (
                           <DropdownMenuItem key={i.href} onSelect={() => go(i.href)} className="gap-2">
                             <i.icon className="h-4 w-4" />{i.label}
-                            {i.badge && <CountPill n={counts[i.badge]} />}
+                            {i.badge && <CountPill n={counts[i.badge]} alert={i.badge.startsWith("expired")} />}
                           </DropdownMenuItem>
                         ))}
                       </DropdownMenuContent>
@@ -273,7 +282,7 @@ function SidebarInner() {
                                 <Link href={i.href} onClick={() => isMobile && setOpenMobile(false)} tabIndex={isOpen ? 0 : -1}>
                                   <i.icon className="h-4 w-4" />
                                   <span className="truncate">{i.label}</span>
-                                  {i.badge && <CountPill n={counts[i.badge]} />}
+                                  {i.badge && <CountPill n={counts[i.badge]} alert={i.badge.startsWith("expired")} />}
                                 </Link>
                               </SidebarMenuSubButton>
                             </SidebarMenuSubItem>

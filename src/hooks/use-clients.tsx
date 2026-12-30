@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { refreshOnChange } from '@/lib/supabase/realtime';
 import { mapClient, toClientRow } from '@/lib/supabase/mappers';
@@ -13,6 +13,8 @@ export function useClients() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   // Default to 'admin' so the subscription always establishes
   const effectiveRole = role || 'admin';
@@ -48,7 +50,7 @@ export function useClients() {
     void load();
 
     return refreshOnChange('clients', load);
-  }, [user, effectiveRole]);
+  }, [user, effectiveRole, version]);
 
   const addClient = async (clientData: Omit<Client, 'id' | 'fullName' | 'createdAt' | 'updatedAt'>) => {
     try {
@@ -124,6 +126,7 @@ export function useClients() {
     addClient,
     updateClient,
     deleteClient,
-    getClientByEmail
+    getClientByEmail,
+    reload,
   };
 }

@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { Wallet } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -30,6 +33,7 @@ export default function ReportsPage() {
             Insights into staff performance and client care.
           </p>
         </div>
+        <Button variant="outline" asChild><Link href="/dashboard/reports/missing-funds"><Wallet className="mr-1.5 h-4 w-4" />Missing funds</Link></Button>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="lg:col-span-3">

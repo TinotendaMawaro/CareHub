@@ -24,6 +24,7 @@ const DEFAULT_ORG: Organisation = {
   requireMfa: false,
   minuteInterval: 15,
   showTypeTags: true,
+  clockInNeedToKnow: false,
 };
 
 export function mapOrganisation(r: any): Organisation {
@@ -56,6 +57,7 @@ export function mapOrganisation(r: any): Organisation {
     requireMfa: !!r.require_mfa,
     minuteInterval: ([1, 5, 15].includes(Number(r.minute_interval)) ? Number(r.minute_interval) : 15) as 1 | 5 | 15,
     showTypeTags: r.show_type_tags ?? true,
+    clockInNeedToKnow: !!r.clock_in_need_to_know,
   };
 }
 
@@ -70,6 +72,7 @@ export function toOrganisationRow(d: Partial<Organisation>): Record<string, unkn
     enforceGeofenceOnEnd: "enforce_geofence_on_end", clockInEarlyMinutes: "clock_in_early_minutes",
     requireNoteOnEnd: "require_note_on_end", requireMfa: "require_mfa",
     minuteInterval: "minute_interval", showTypeTags: "show_type_tags",
+    clockInNeedToKnow: "clock_in_need_to_know",
   };
   const row: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (map[k] && v !== undefined) row[map[k]] = v === "" ? null : v;
@@ -147,7 +150,13 @@ export function OrganisationProvider({ children }: { children: React.ReactNode }
 
   const save = useCallback(
     async (patch: Partial<Organisation>) => {
-      const { error } = await supabase.from("organisation").update(toOrganisationRow(patch)).eq("id", true);
+      const row = toOrganisationRow(patch);
+      let { error } = await supabase.from("organisation").update(row).eq("id", true);
+      // A database without the need-to-know update does not have this column yet. Everything else can still be saved.
+      if (error?.code === "PGRST204" && !patch.clockInNeedToKnow) {
+        delete row.clock_in_need_to_know;
+        ({ error } = await supabase.from("organisation").update(row).eq("id", true));
+      }
       if (error) throw new Error(error.message);
       await reload();
     },

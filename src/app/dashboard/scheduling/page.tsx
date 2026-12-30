@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -52,7 +53,7 @@ function SchedulingInner() {
         await shiftRpc.approve(s.id);
       } catch (e) {
         const { code, message } = parseRpcError(e);
-        if ((code === "not_complete" || code === "not_clocked") && window.confirm(`${message}\n\nApprove using the scheduled times instead?`)) {
+        if ((code === "not_complete" || code === "not_clocked") && await confirmDialog({ title: "Approve using the scheduled times?", description: message, confirmLabel: "Approve" })) {
           await shiftRpc.approve(s.id, true);
         } else throw e;
       }
@@ -110,8 +111,8 @@ function SchedulingInner() {
               }
             })}
             onBulkCancel={(ids, c) => act("Shifts cancelled", () => shiftRpc.cancel(ids, c.reason, c.by, { ndisReason: c.ndisReason, notify: c.notify }))}
-            onBulkDelete={(ids) => {
-              if (!window.confirm(`Delete ${ids.length} shift(s)? Started or approved shifts are kept.`)) return;
+            onBulkDelete={async (ids) => {
+              if (!(await confirmDialog({ title: `Delete ${ids.length} shift(s)?`, description: "Started or approved shifts are kept.", confirmLabel: "Delete", destructive: true }))) return;
               void act("Shifts deleted", async () => { for (const id of ids) await shiftRpc.remove(id); });
             }}
             onBulkPublish={(ids) => act("Offered to staff", async () => { for (const id of ids) await shiftRpc.publish(id); })}

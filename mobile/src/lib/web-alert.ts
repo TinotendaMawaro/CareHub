@@ -1,21 +1,36 @@
 import { Alert, Platform, type AlertButton } from 'react-native';
 
+export type WebAlert = { id: number; title: string; message?: string; buttons: AlertButton[] };
+
+let queue: WebAlert[] = [];
+let nextId = 1;
+const listeners = new Set<() => void>();
+
+function setQueue(next: WebAlert[]) {
+  queue = next;
+  listeners.forEach((l) => l());
+}
+
+export const webAlerts = {
+  get: () => queue,
+  subscribe: (l: () => void) => {
+    listeners.add(l);
+    return () => { listeners.delete(l); };
+  },
+  /** Closes the alert, then runs the chosen button (kept synchronous so file pickers still open). */
+  answer: (alert: WebAlert, button?: AlertButton) => {
+    if (!queue.some((a) => a.id === alert.id)) return;
+    setQueue(queue.filter((a) => a.id !== alert.id));
+    button?.onPress?.();
+  },
+};
+
 /**
  * React Native Web ships Alert.alert as a no-op, so confirmations and error popups would silently vanish
- * in the browser build. Map it onto window.alert / window.confirm. Native platforms are untouched.
+ * in the browser build. Queue them for <WebAlertHost />, which draws them in the app. Native platforms are untouched.
  */
-if (Platform.OS === 'web' && typeof window !== 'undefined') {
+if (Platform.OS === 'web') {
   Alert.alert = (title: string, message?: string, buttons?: AlertButton[]) => {
-    const text = [title, message].filter(Boolean).join('\n\n');
-    const actions = buttons ?? [];
-    const cancel = actions.find((b) => b.style === 'cancel');
-    const confirmButton = actions.find((b) => b !== cancel);
-    if (actions.length > 1 && confirmButton) {
-      if (window.confirm(text)) confirmButton.onPress?.();
-      else cancel?.onPress?.();
-      return;
-    }
-    window.alert(text);
-    (actions[0] ?? confirmButton)?.onPress?.();
+    setQueue([...queue, { id: nextId++, title, message, buttons: buttons?.length ? buttons : [{ text: 'OK' }] }]);
   };
 }

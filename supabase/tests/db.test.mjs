@@ -1134,3 +1134,227 @@ describe('shift extras', () => {
     await rejects(as(db, U.w1, () => db.query(`insert into public.shift_attachments (shift_id, path, name, size_bytes, mime) values ($1::uuid, $1::text || '/b.pdf', 'b.pdf', 10, 'application/pdf')`, [s])), /row-level security/);
   });
 });
+
+describe('client lifecycle', () => {
+  const X = '20000000-0000-0000-0000-0000000000e1', Y = '20000000-0000-0000-0000-0000000000e2';
+  const day = async (n) => (await one(`select ((now() at time zone 'Australia/Sydney')::date + $1::int)::text as d`, [n])).d;
+  const book = async (n, ids = [X], workers = [], extra = {}) =>
+    (await create({ client_ids: ids, worker_ids: workers, date: await day(n), support_family: 'community', allow_overlap: true,
+      blocks: [{ start_time: '09:00', end_time: '10:00' }], ...extra })).shift_ids[0];
+  const shift = (id) => one(`select status, deleted from public.shifts where id = $1`, [id]);
+
+  before(async () => {
+    await db.exec(`insert into public.clients (id, first_name, last_name) values ('${X}','Xan','Life'), ('${Y}','Yas','Life')`);
+  });
+
+  test('dates are required where they matter, and every change is kept in the history', async () => {
+    await rejects(rpc(U.office, 'set_client_status', [[X], 'hospitalised', await day(0)]), /dates_required/);
+    await rejects(rpc(U.office, 'set_client_status', [[X], 'on_hold']), /dates_required/);
+    await rejects(rpc(U.office, 'set_client_status', [[X], 'deceased']), /date of passing/);
+    await rejects(rpc(U.office, 'set_client_status', [[X], 'on_hold', await day(3), await day(1)]), /end date/);
+    await rejects(rpc(U.office, 'set_client_status', [[X], 'nonsense']), /unknown client status/);
+    await rejects(rpc(U.w1, 'set_client_status', [[X], 'lost']), /forbidden/);
+    await rpc(U.office, 'set_client_status', [[X], 'on_hold', await day(0), null, 'Overseas']);
+    const h = await one(`select * from public.client_status_history where client_id = $1 order by id desc limit 1`, [X]);
+    assert.deepEqual([h.from_status, h.to_status, h.note, h.changed_by], ['active', 'on_hold', 'Overseas', U.office]);
+    await rpc(U.office, 'set_client_status', [[X], 'active']);
+    const c = await one(`select status, status_start, status_end from public.clients where id = $1`, [X]);
+    assert.deepEqual(c, { status: 'active', status_start: null, status_end: null });
+    assert.equal((await one(`select note from public.client_status_history where client_id = $1 order by id desc limit 1`, [X])).note, null);
+    assert.equal((await as(db, U.w1, async () => (await db.query(`select * from public.client_status_history`)).rows)).length, 0);
+  });
+
+  test('only active clients can be booked, but their existing shifts stay editable', async () => {
+    const s = await book(5);
+    await rpc(U.office, 'set_client_status', [[X], 'waitlist']);
+    await rejects(book(6), /client_not_active/);
+    await rejects(rpc(U.office, 'add_shift_client', [await book(6, [Y], [], { ratio: '1:2' }), X]), /client_not_active/);
+    assert.equal((await shift(s)).status, 'Scheduled');
+    await as(db, U.office, () => db.query(`update public.shifts set caregiver_id = $2 where id = $1`, [s, CG.w1]));
+    const at = (await one(`select start_time + interval '30 minutes' as t from public.shifts where id = $1`, [s])).t;
+    assert.ok(await rpc(U.office, 'split_shift', [s, at]));
+    await rpc(U.office, 'set_client_status', [[X], 'active']);
+  });
+
+  test('a hospital stay can cancel only the shifts inside it, and leaves group shifts running', async () => {
+    const inside = await book(11, [X], [CG.w2]), group = await book(12, [X, Y], [], { ratio: '1:2' }), after = await book(20);
+    const imp = await rpc(U.office, 'client_shift_impact', [[X], await day(10), await day(14)]);
+    assert.equal(imp.affected, 2);
+    const r = await rpc(U.office, 'set_client_status', [[X], 'hospitalised', await day(10), await day(14), null, true]);
+    assert.deepEqual([r.cancelled, r.left_group], [1, 1]);
+    assert.equal((await shift(inside)).status, 'Cancelled');
+    assert.equal((await shift(after)).status, 'Scheduled');
+    assert.deepEqual(await q(`select client_id from public.shift_clients where shift_id = $1`, [group]), [{ client_id: Y }]);
+    assert.ok(await one(`select 1 from public.notifications where user_id = $1 and data->>'shift_id' = $2`, [U.w2, inside]));
+    await rpc(U.office, 'set_client_status', [[X], 'active']);
+  });
+
+  test('archiving removes shifts from tomorrow on, blocks booking, and restoring brings the client back', async () => {
+    const tomorrow = await book(1, [X], [CG.w3]);
+    const t = (await one(`insert into public.shifts (client_id, date, start_time, end_time, support_family)
+      select $1, d, d::timestamp at time zone 'Australia/Sydney', (d + interval '23 hours 59 minutes') at time zone 'Australia/Sydney', 'community'
+      from (select (now() at time zone 'Australia/Sydney')::date d) x returning id`, [X])).id;
+    await rejects(rpc(U.w1, 'archive_clients', [[X]]), /forbidden/);
+    const r = await rpc(U.office, 'archive_clients', [[X]]);
+    assert.equal(r.archived, 1);
+    assert.ok(r.removed >= 1);
+    assert.equal((await shift(tomorrow)).deleted, true);
+    assert.equal((await shift(t)).deleted, false);
+    assert.ok(await one(`select 1 from public.notifications where user_id = $1 and data->>'shift_id' = $2`, [U.w3, tomorrow]));
+    await rejects(book(3), /archived/);
+    await rejects(rpc(U.office, 'set_client_status', [[X], 'lost']), /archived/);
+    assert.equal(await rpc(U.office, 'unarchive_clients', [[X]]), 1);
+    assert.ok(await book(3));
+  });
+
+  test('staff information: workers see it only for their clients; headings are admin only', async () => {
+    const h = (await one(`select id from public.client_info_headings where mandatory limit 1`)).id;
+    const put = (u, body) => as(db, u, () => db.query(`insert into public.client_info (client_id, heading_id, body) values ($1,$2,$3)
+      on conflict (client_id, heading_id) do update set body = excluded.body`, [Y, h, body]));
+    const gaps = async () => (await as(db, U.office, async () => (await db.query(`select * from public.client_attention() where client_id = $1`, [Y])).rows))[0].info_gaps;
+    const read = (u) => as(db, u, async () => (await db.query(`select body from public.client_info where client_id = $1`, [Y])).rows);
+    assert.equal(await gaps(), 1);
+    await put(U.office, 'Call 000');
+    assert.equal(await gaps(), 0);
+    await rejects(put(U.w1, 'x'), /row-level security/);
+    assert.equal((await read(U.w1)).length, 0);
+    await book(7, [Y], [CG.w1]);
+    assert.deepEqual(await read(U.w1), [{ body: 'Call 000' }]);
+    await rejects(as(db, U.office, () => db.query(`insert into public.client_info_headings (section, label) values ('need_to_know','Z')`)), /row-level security/);
+    await as(db, U.admin, () => db.query(`delete from public.client_info_headings where id = $1`, [h]));
+    assert.equal((await read(U.office)).length, 0);
+    assert.equal((await as(db, U.w1, async () => (await db.query(`select * from public.client_attention()`)).rows)).length, 0);
+  });
+});
+
+describe('client documents', () => {
+  const X = '20000000-0000-0000-0000-0000000000f1', Y = '20000000-0000-0000-0000-0000000000f2';
+  const day = async (n) => (await one(`select ((now() at time zone 'Australia/Sydney')::date + $1::int)::text as d`, [n])).d;
+  const typeId = {};
+  let n = 0;
+  const file = async (client, type, extra = {}) => {
+    const row = { visible_to_staff: true, requires_signature: false, expiry_date: null, ...extra };
+    return (await as(db, U.office, async () => (await db.query(
+      `insert into public.documents (title, client_id, type_id, file_path, file_name, visible_to_staff, requires_signature, expiry_date)
+       values ($1,$2,$3,$4,'f.pdf',$5,$6,$7) returning id`,
+      [`Doc ${++n}`, client, typeId[type], `office/cd-${n}.pdf`, row.visible_to_staff, row.requires_signature, row.expiry_date])).rows))[0].id;
+  };
+  const doc = (id) => one(`select * from public.documents where id = $1`, [id]);
+  const edit = (id, set) => as(db, U.office, () => db.query(`update public.documents set ${set} where id = $1`, [id]));
+  const toSign = (u, shift = null) => as(db, u, async () => (await db.query(`select * from public.documents_to_sign($1)`, [shift])).rows);
+  const sign = (u, id, v, name = 'Wendy One') => rpc(u, 'sign_document', [id, v, name, 'M1 1 L9 9', 300, 200]);
+
+  before(async () => {
+    await db.exec(`insert into public.clients (id, first_name, last_name) values ('${X}','Xio','Docs'), ('${Y}','Yan','Docs')`);
+    await as(db, U.office, () => db.query(`insert into public.client_document_types (name, visible_to_staff, requires_signature, enforcement, attestation) values
+      ('Epilepsy Plan', true, true, 'block', 'I will follow the epilepsy plan.'), ('House Rules', true, true, 'warn', 'I have read the house rules.')`));
+    for (const t of await q(`select id, name from public.client_document_types`)) typeId[t.name] = t.id;
+    await db.exec(`insert into public.client_caregivers (client_id, caregiver_id) values ('${X}', '${CG.w1}')`);
+  });
+
+  test('types: only the office edits them, names are unique, and signing needs staff visibility', async () => {
+    assert.ok(typeId['Care Plan'] && typeId['NDIS Plan']);
+    const add = (u, v) => as(db, u, () => db.query(`insert into public.client_document_types (name, visible_to_staff, requires_signature) values ${v}`));
+    await rejects(add(U.w1, `('Nope', true, false)`), /row-level security/);
+    await rejects(add(U.office, `('care plan ', true, false)`), /client_document_types_name/);
+    await rejects(add(U.office, `('Hidden', false, true)`), /client_document_types_signable/);
+  });
+
+  test('type and category stay in step, renaming follows through without looking like an edit, deleting keeps the documents', async () => {
+    const id = (await as(db, U.office, async () => (await db.query(`insert into public.documents (title, category, client_id, file_path, file_name) values ('Legacy', 'Risk Assessment', $1, 'office/legacy.pdf', 'l.pdf') returning id`, [Y])).rows))[0].id;
+    assert.equal((await doc(id)).type_id, typeId['Risk Assessment']);
+    await edit(id, `type_id = '${typeId['Medication Chart']}'`);
+    const a = await doc(id);
+    assert.equal(a.category, 'Medication Chart');
+    await as(db, U.admin, () => db.query(`update public.client_document_types set name = 'Medication Plan' where id = $1`, [typeId['Medication Chart']]));
+    const b = await doc(id);
+    assert.deepEqual([b.category, b.type_id, b.updated_by, +b.updated_at], ['Medication Plan', typeId['Medication Chart'], U.office, +a.updated_at]);
+    await as(db, U.admin, () => db.query(`delete from public.client_document_types where id = $1`, [typeId['Medication Chart']]));
+    const c = await doc(id);
+    assert.deepEqual([c.category, c.type_id], ['Medication Plan', null]);
+  });
+
+  test('two client documents of one type can both be current', async () => {
+    const [a, b] = [await file(Y, 'Care Plan'), await file(Y, 'Care Plan')];
+    assert.deepEqual([(await doc(a)).archived, (await doc(b)).archived], [false, false]);
+  });
+
+  test('required types are flagged until filed, and archived files do not count', async () => {
+    const missing = async () => (await as(db, U.office, async () => (await db.query(`select docs_missing n from public.client_attention() where client_id = $1`, [Y])).rows))[0].n;
+    await as(db, U.office, () => db.query(`update public.client_document_types set mandatory = true where id = $1`, [typeId['Service Agreement']]));
+    assert.equal(await missing(), 1);
+    const id = await file(Y, 'Service Agreement', { visible_to_staff: false });
+    assert.equal(await missing(), 0);
+    await edit(id, 'archived = true');
+    assert.equal(await missing(), 1);
+    assert.ok((await doc(id)).archived_at);
+    await edit(id, 'archived = false');
+    assert.equal((await doc(id)).archived_at, null);
+  });
+
+  test('read and sign: right people, right version, and re-signing after a replacement', async () => {
+    const id = await file(X, 'House Rules', { requires_signature: true });
+    await file(X, 'House Rules', { requires_signature: true }); // a batch sends one notice
+    assert.equal((await one(`select count(*)::int c from public.notifications where user_id = $1 and type = 'document' and data->>'client_id' = $2`, [U.w1, X])).c, 1);
+    await rejects(edit(id, 'visible_to_staff = false'), /sign_needs_visible/);
+    assert.ok((await toSign(U.w1)).some((r) => r.document_id === id && r.enforcement === 'warn' && r.attestation === 'I have read the house rules.'));
+    assert.equal((await toSign(U.w2)).length, 0);
+    await rejects(sign(U.w2, id, 1), /not_available/);
+    await rejects(sign(U.office, id, 1), /forbidden/);
+    await rejects(sign(U.w1, id, 1, ' '), /full name/);
+    await sign(U.w1, id, 1);
+    await sign(U.w1, id, 1); // signing twice is harmless
+    assert.ok(!(await toSign(U.w1)).some((r) => r.document_id === id));
+
+    await rejects(rpc(U.w1, 'replace_document', [id, 'office/v2.pdf', 'v2.pdf', null, 10]), /forbidden/);
+    assert.equal(await rpc(U.office, 'replace_document', [id, 'office/v2.pdf', 'v2.pdf', 'application/pdf', 10, await day(90)]), 2);
+    const d = await doc(id);
+    assert.deepEqual([d.version, d.file_path, d.file_uploaded_by], [2, 'office/v2.pdf', U.office]);
+    assert.ok((await toSign(U.w1)).some((r) => r.document_id === id && r.version === 2));
+    await rejects(sign(U.w1, id, 1), /new_version/);
+    await sign(U.w1, id, 2);
+    const sigs = await q(`select version, attestation from public.document_signatures where document_id = $1 order by version`, [id]);
+    assert.deepEqual(sigs, [1, 2].map((version) => ({ version, attestation: 'I have read the house rules.' })));
+    assert.equal((await as(db, U.office, async () => (await db.query(`select * from public.document_versions where document_id = $1`, [id])).rows)).length, 1);
+    assert.equal((await as(db, U.w1, async () => (await db.query(`select * from public.document_versions`)).rows)).length, 0);
+    assert.equal((await as(db, U.w2, async () => (await db.query(`select * from public.document_signatures`)).rows)).length, 0);
+    await rejects(as(db, U.w1, () => db.query(`insert into public.document_signatures (document_id, version, caregiver_id, signer_name, attestation, strokes, width, height) values ($1, 2, $2, 'x', 'x', 'M1 1', 300, 200)`, [id, CG.w1])), /permission denied|row-level security/);
+    await edit(id, 'archived = true');
+    await rejects(rpc(U.office, 'replace_document', [id, 'office/v3.pdf', 'v3.pdf', null, 1]), /archived/);
+  });
+
+  test('the office sees who has to sign: the standing team and anyone rostered soon', async () => {
+    await create({ client_ids: [X], worker_ids: [CG.w2], date: await day(3), support_family: 'community', allow_overlap: true, blocks: [{ start_time: '02:00', end_time: '03:00' }] });
+    const who = await as(db, U.office, async () => (await db.query(`select caregiver_id, next_shift_at from public.client_document_signers($1)`, [X])).rows);
+    assert.deepEqual(who.map((r) => r.caregiver_id), [CG.w2, CG.w1]);
+    assert.ok(who[0].next_shift_at);
+    await rejects(as(db, U.w1, () => db.query(`select * from public.client_document_signers($1)`, [X])), /forbidden/);
+  });
+
+  test('a blocking document stops the worker clocking in until signed; warn does not, and the office is never blocked', async () => {
+    const s = (await one(`insert into public.shifts (client_id, date, start_time, end_time, support_family, geofence_required)
+      values ($1, (now() at time zone 'Australia/Sydney')::date, now() - interval '1 minute', now() + interval '1 hour', 'community', false) returning id`, [X])).id;
+    await db.query(`insert into public.shift_workers (shift_id, caregiver_id) values ($1, $2)`, [s, CG.w3]);
+    const plan = await file(X, 'Epilepsy Plan', { requires_signature: true });
+    const list = await toSign(U.w3, s);
+    assert.equal(list[0].enforcement, 'block');
+    assert.ok(list.some((r) => r.enforcement === 'warn'));
+    await rejects(rpc(U.w3, 'start_shift', [s]), /documents_unsigned: read and sign "Doc \d+" before/);
+    assert.equal((await one(`select clock_in_time from public.shift_workers where shift_id = $1`, [s])).clock_in_time, null);
+    await sign(U.w3, plan, 1);
+    assert.ok((await rpc(U.w3, 'start_shift', [s])).clock_in_time);
+    await db.query(`update public.shift_workers set clock_in_time = null where shift_id = $1`, [s]);
+    await rpc(U.office, 'replace_document', [plan, 'office/ep2.pdf', 'ep2.pdf', null, 1]);
+    await as(db, U.office, () => db.query(`update public.shift_workers set clock_in_time = now() where shift_id = $1`, [s]));
+    assert.ok((await one(`select clock_in_time from public.shift_workers where shift_id = $1`, [s])).clock_in_time);
+  });
+
+  test('documents of archived clients stop counting as expired', async () => {
+    const expired = async () => Number((await as(db, U.office, async () => (await db.query(`select expired from public.document_expiry_summary(30)`)).rows))[0].expired);
+    const base = await expired();
+    await file(Y, 'NDIS Plan', { expiry_date: await day(-3) });
+    assert.equal(await expired(), base + 1);
+    await rpc(U.office, 'archive_clients', [[Y]]);
+    assert.equal(await expired(), base);
+  });
+});

@@ -32,24 +32,37 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import type { Client } from "@/lib/types";
+import { CLIENT_STATUSES } from "@/lib/client-lifecycle";
 import { useCaregivers } from "@/hooks/use-caregivers";
 import { supabase } from "@/lib/supabase/client";
 import { Camera, Upload } from "lucide-react";
 
+const text = z.string();
 const clientSchema = z.object({
-  firstName: z.string().min(1, "First name is required"),
-  lastName: z.string().min(1, "Last name is required"),
-  dateOfBirth: z.string().min(1, "Date of birth is required"),
-  email: z.string().email("Invalid email address"),
-  emergencyContact: z.string().min(1, "Emergency contact is required"),
-  diagnosis: z.string().min(1, "Diagnosis is required"),
-  notes: z.string().min(1, "Notes are required"),
-  allergies: z.string().optional(),
-  carePlan: z.string().min(1, "Care plan is required"),
-  address: z.string().min(1, "Address is required"),
-  assignedCaregivers: z.string().optional(),
-  preferredCaregivers: z.string().optional(),
+  firstName: z.string().trim().min(1, "First name is required"),
+  lastName: z.string().trim().min(1, "Last name is required"),
+  dateOfBirth: text,
+  gender: text,
+  phone: text,
+  email: z.string().trim().email("Invalid email address").or(z.literal("")),
+  ndisNumber: text,
+  nextReviewDate: text,
+  emergencyContact: text,
+  diagnosis: text,
+  notes: text,
+  allergies: text,
+  carePlan: text,
+  address: text,
+  assignedCaregivers: text,
+  preferredCaregivers: text,
   status: z.string().min(1, "Status is required"),
+}).superRefine((d, ctx) => {
+  // Someone you are still talking to only needs a name. Someone receiving care needs the essentials.
+  if (d.status !== "active") return;
+  const need = { dateOfBirth: "Date of birth", emergencyContact: "Emergency contact", address: "Address" } as const;
+  for (const [key, label] of Object.entries(need)) {
+    if (!d[key as keyof typeof need].trim()) ctx.addIssue({ code: "custom", path: [key], message: `${label} is required for an active client` });
+  }
 });
 
 type ClientFormData = z.infer<typeof clientSchema>;
@@ -80,6 +93,10 @@ export default function ClientModal({
       firstName: "",
       lastName: "",
       dateOfBirth: "",
+        gender: "",
+        phone: "",
+        ndisNumber: "",
+        nextReviewDate: "",
       email: "",
       emergencyContact: "",
       diagnosis: "",
@@ -99,6 +116,10 @@ export default function ClientModal({
         firstName: client.firstName,
         lastName: client.lastName,
         dateOfBirth: client.dateOfBirth,
+        gender: client.gender ?? "",
+        phone: client.phone ?? "",
+        ndisNumber: client.ndisNumber ?? "",
+        nextReviewDate: client.nextReviewDate ?? "",
         email: client.email,
         emergencyContact: client.emergencyContact,
         diagnosis: client.diagnosis,
@@ -116,6 +137,10 @@ export default function ClientModal({
         firstName: "",
         lastName: "",
         dateOfBirth: "",
+        gender: "",
+        phone: "",
+        ndisNumber: "",
+        nextReviewDate: "",
         email: "",
         emergencyContact: "",
         diagnosis: "",
@@ -267,6 +292,7 @@ export default function ClientModal({
                 )}
               />
 
+              {!client && (
               <FormField
                 control={form.control}
                 name="status"
@@ -280,10 +306,64 @@ export default function ClientModal({
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        <SelectItem value="active">Active</SelectItem>
-                        <SelectItem value="inactive">Inactive</SelectItem>
+                        {CLIENT_STATUSES.filter((s) => s.stage === "lead" || s.stage === "current").map((s) => (
+                          <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              )}
+              <FormField
+                control={form.control}
+                name="gender"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Gender</FormLabel>
+                    <FormControl>
+                      <Input placeholder="As they describe it" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="phone"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Phone</FormLabel>
+                    <FormControl>
+                      <Input type="tel" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="ndisNumber"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>NDIS number</FormLabel>
+                    <FormControl>
+                      <Input inputMode="numeric" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="nextReviewDate"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Next review date</FormLabel>
+                    <FormControl>
+                      <Input type="date" {...field} />
+                    </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}

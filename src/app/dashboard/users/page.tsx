@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/app-dialogs";
 import { useCallback, useEffect, useState } from "react";
 import { Pager, usePaged } from "@/components/ui/pager";
 import { Copy, ShieldCheck, ShieldOff, UserPlus } from "lucide-react";
@@ -40,7 +41,7 @@ export default function UsersPage() {
 
   async function resetMfa(p: Person) {
     const who = [p.first_name, p.last_name].filter(Boolean).join(" ") || p.email;
-    if (!window.confirm(`Reset two-factor authentication for ${who}? Use this if they lost their phone. They can sign in with just their password until they set it up again.`)) return;
+    if (!(await confirmDialog({ title: `Reset two-factor authentication for ${who}?`, description: "Use this if they lost their phone. They can sign in with just their password until they set it up again.", confirmLabel: "Reset", destructive: true }))) return;
     const { data: s } = await supabase.auth.getSession();
     const res = await fetch("/api/staff/reset-mfa", {
       method: "POST",

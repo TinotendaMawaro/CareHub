@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,18 +23,38 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useClients } from "@/hooks/use-clients";
+import { useOrganisation } from "@/hooks/use-organisation";
+import { archiveClients, restoreClients } from "@/components/clients/client-actions";
+import { ClientJourney, showDate } from "@/components/clients/client-journey";
+import { ClientStaffInfo } from "@/components/clients/client-staff-info";
+import { ClientStatusBadge } from "@/components/clients/client-status-badge";
+import { CarePlans } from "@/components/care/care-plans";
+import { ClientMessages } from "@/components/messages/client-messages";
+import { ClientFunds } from "@/components/billing/client-funds";
+import { ClientDocuments } from "@/components/documents/client-documents";
+import { ClientStatusDialog } from "@/components/clients/client-status-dialog";
+import { statusDates, timeInStatus } from "@/lib/client-lifecycle";
+import { isoToZonedInput } from "@/lib/format";
 import { useParticipantPlans, usePlanBudgets, useBudgetSummary, useExpensesNew, useBudgetAdjustments } from "@/hooks/use-budgets";
 import { useShifts } from "@/hooks/use-shifts";
 import ShiftTable from "@/components/scheduling/ShiftTable";
-import { ArrowLeft, Plus, Download, CalendarDays } from "lucide-react";
+import { ArrowLeft, Plus, Download, CalendarDays, Tags, Archive, ArchiveRestore, ReceiptText } from "lucide-react";
 import Link from "next/link";
 import { downloadCsv } from "@/lib/csv";
 import type { ParticipantPlan, PlanBudget, BudgetSummary, NewExpense, BudgetAdjustment } from "@/lib/types";
 
+const TABS = ["overview", "care", "communications", "documents", "billing", "plan", "schedule", "expenses", "ledger"];
+
 export default function ClientProfilePage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const requested = useSearchParams().get("tab") ?? "";
+  const tab = TABS.includes(requested) ? requested : "overview";
   const params = useParams();
   const clientId = params.id as string;
-  const { clients } = useClients();
+  const { clients, loading: clientsLoading, updateClient, reload } = useClients();
+  const { org } = useOrganisation();
+  const [statusOpen, setStatusOpen] = useState(false);
   const client = clients.find((c) => c.id === clientId);
   const { plans, loading: plansLoading, createPlan } = useParticipantPlans(clientId);
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
@@ -53,7 +73,7 @@ export default function ClientProfilePage() {
   }, [plans, selectedPlanId]);
 
   if (!client) {
-    return <div className="p-6">Client not found.</div>;
+    return <div className="p-6">{clientsLoading ? "Loading..." : "Client not found."}</div>;
   }
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId);
@@ -92,16 +112,27 @@ export default function ClientProfilePage() {
           </Link>
           <div className="min-w-0">
             <h1 className="break-words text-2xl font-semibold font-headline">{client.fullName}</h1>
-            <p className="text-sm text-muted-foreground">Client profile</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <ClientStatusBadge status={client.status} archived={!!client.archivedAt} />
+              {!client.archivedAt && (client.statusEnd ? `Expected back ${showDate(client.statusEnd)}` : timeInStatus(client.statusChangedAt))}
+            </div>
           </div>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {client.archivedAt ? (
+            <Button size="sm" onClick={async () => { if (await restoreClients([client])) reload(); }}><ArchiveRestore className="mr-1.5 h-4 w-4" />Restore client</Button>
+          ) : (
+            <Button size="sm" onClick={() => setStatusOpen(true)}><Tags className="mr-1.5 h-4 w-4" />Change status</Button>
+          )}
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/dashboard/clients/${client.id}/billing`}><ReceiptText className="mr-1.5 h-4 w-4" />Billing report</Link>
+          </Button>
           <Button variant="outline" size="sm" asChild>
             <Link href={`/print/calendar?kind=client&id=${client.id}`}><CalendarDays className="mr-1.5 h-4 w-4" />Print calendar</Link>
           </Button>
           <Select value={selectedPlanId} onValueChange={setSelectedPlanId}>
             <SelectTrigger className="w-full sm:w-72">
-              <SelectValue placeholder="Select plan" />
+              <SelectValue placeholder="Select NDIS plan" />
             </SelectTrigger>
             <SelectContent>
               {plans.map((p) => (
@@ -113,16 +144,22 @@ export default function ClientProfilePage() {
           </Select>
           {!selectedPlan && (
             <Button onClick={() => createPlan({ clientId, startDate: new Date().toISOString().split("T")[0], endDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split("T")[0], managementType: "self_managed" })}>
-              <Plus className="mr-2 h-4 w-4" /> New Plan
+              <Plus className="mr-2 h-4 w-4" /> New NDIS plan
             </Button>
           )}
         </div>
       </div>
 
-      <Tabs defaultValue="overview" className="space-y-4">
-        <TabsList>
+      {statusOpen && <ClientStatusDialog clients={[client]} today={isoToZonedInput(new Date(), org.timezone).slice(0, 10)} onClose={() => setStatusOpen(false)} onSaved={reload} />}
+
+      <Tabs value={tab} onValueChange={(v) => router.replace(`${pathname}?tab=${v}`, { scroll: false })} className="space-y-4">
+        <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="plan">Plan and funding</TabsTrigger>
+          <TabsTrigger value="care">Care plans</TabsTrigger>
+          <TabsTrigger value="communications">Communications</TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
+          <TabsTrigger value="billing">Billing and funds</TabsTrigger>
+          <TabsTrigger value="plan">NDIS plan</TabsTrigger>
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
           <TabsTrigger value="expenses">Expenses</TabsTrigger>
           <TabsTrigger value="ledger">Ledger</TabsTrigger>
@@ -133,25 +170,55 @@ export default function ClientProfilePage() {
             <CardHeader>
               <CardTitle>Client Details</CardTitle>
             </CardHeader>
-            <CardContent className="grid gap-4 md:grid-cols-2">
-              <div>
-                <p className="text-sm text-muted-foreground">Name</p>
-                <p className="font-medium">{client.fullName}</p>
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Email</p>
-                <p className="font-medium">{client.email}</p>
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Date of Birth</p>
-                <p className="font-medium">{client.dateOfBirth}</p>
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Status</p>
-                <Badge variant="outline">{client.status}</Badge>
-              </div>
+            <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {([
+                ["Date of birth", client.dateOfBirth && showDate(client.dateOfBirth)],
+                ["Gender", client.gender],
+                ["NDIS number", client.ndisNumber],
+                ["Phone", client.phone],
+                ["Email", client.email],
+                ["Address", client.address],
+                ["Emergency contact", client.emergencyContact],
+                ["Allergies", client.allergies.join(", ")],
+                ["Next review", client.nextReviewDate && showDate(client.nextReviewDate)],
+                ...(client.statusStart ? [[statusDates(client.status).start ?? "From", showDate(client.statusStart)]] : []),
+              ] as [string, string | undefined][]).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <p className="text-sm text-muted-foreground">{label}</p>
+                  <p className="break-words font-medium">{value || <span className="font-normal text-muted-foreground">Not set</span>}</p>
+                </div>
+              ))}
             </CardContent>
           </Card>
+          <ClientStaffInfo client={client} onSaveGeneral={async (generalInfo) => { await updateClient(client.id, { generalInfo }); reload(); }} />
+          <ClientJourney client={client} />
+          {!client.archivedAt && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Archive client</CardTitle>
+                <CardDescription>For someone you no longer support. They leave your lists and shifts from tomorrow onwards are removed. Their records are kept and you can restore them.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Button variant="outline" className="text-destructive hover:text-destructive" onClick={async () => { if (await archiveClients([client])) reload(); }}><Archive className="mr-1.5 h-4 w-4" />Archive client</Button>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="care">
+          <CarePlans key={client.id} clientId={client.id} clientName={client.fullName} />
+        </TabsContent>
+
+        <TabsContent value="communications">
+          <ClientMessages key={client.id} client={client} />
+        </TabsContent>
+
+        <TabsContent value="documents">
+          <ClientDocuments key={client.id} clientId={client.id} clientName={client.fullName} />
+        </TabsContent>
+
+        <TabsContent value="billing">
+          <ClientFunds key={client.id} clientId={client.id} />
         </TabsContent>
 
         <TabsContent value="plan" className="space-y-4">

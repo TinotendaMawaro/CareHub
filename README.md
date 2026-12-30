@@ -21,6 +21,17 @@ Shift scheduling, timesheets and invoicing for disability and aged-care provider
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
    SUPABASE_SERVICE_ROLE_KEY=...        # server only (staff invites). Never expose it.
    ```
+   To email and text clients, add these as well (server only). Without them the app says messages are not connected.
+
+   ```
+   RESEND_API_KEY=...                   # resend.com, with your sending domain verified
+   EMAIL_FROM="Your organisation <care@your-domain>"
+   TWILIO_ACCOUNT_SID=...               # twilio.com
+   TWILIO_AUTH_TOKEN=...
+   TWILIO_FROM=+614...                  # your Twilio number, or a messaging service id starting MG
+   ```
+
+   For replies, set the Twilio number's "A message comes in" webhook to `https://<your site>/api/messages/sms-reply` (HTTP POST).
 4. Mobile: `cd mobile && cp .env.example .env`, fill in the URL and publishable key.
 5. Create the first administrator: `supabase/seed/README.md` (service role script), then sign in to the web app.
 6. In **Settings** add your organisation name, logo and colours. In **Pricing and pay** add your support families,
@@ -36,7 +47,7 @@ cd mobile && npm install && npx expo start   # scan the QR code with Expo Go
 ## Test
 
 ```bash
-npm run test:db       # 51 scenario tests against the real SQL (in-process Postgres, RLS on)
+npm run test:db       # scenario tests against the real SQL (in-process Postgres, RLS on)
 npm run typecheck     # web
 cd mobile && npm run typecheck
 npx tsx --test src/lib/*.test.ts

@@ -1,5 +1,6 @@
 "use client";
 
+import { promptDialog } from "@/components/ui/app-dialogs";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Pager, usePaged } from "@/components/ui/pager";
 import { ChevronDown, ChevronRight, Download, FilePlus2 } from "lucide-react";
@@ -72,7 +73,7 @@ export default function InvoicesPage() {
 
   const generate = () => run("Invoices generated", async () => {
     const ids = (await rpc("generate_invoices", { p_from: range[0], p_to: range[1] })) as string[];
-    if (!ids.length) throw new Error("nothing: no approved, un-invoiced shifts in that range. Approve shifts first.");
+    if (!ids.length) throw new Error("nothing: nothing to invoice in that range. Shifts must be approved first.");
     toast({ title: `${ids.length} draft invoice${ids.length === 1 ? "" : "s"} created` });
   });
 
@@ -116,7 +117,7 @@ export default function InvoicesPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Invoices</h1>
-          <p className="text-sm text-muted-foreground">Built from approved shifts, one invoice per client. Export to Xero as a CSV import.</p>
+          <p className="text-sm text-muted-foreground">Built from approved shifts, fixed billing that is due and finished tasks, one invoice per client. Export to Xero as a CSV import.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <div><Label className="text-xs">From</Label><Input type="date" value={range[0]} onChange={(e) => setRange([e.target.value, range[1]])} /></div>
@@ -166,8 +167,8 @@ export default function InvoicesPage() {
                       {r.status === "approved" && <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Marked as sent", () => rpc("set_invoice_status", { p_id: r.id, p_status: "sent" }))}>Mark sent</Button>}
                       {["approved", "sent"].includes(r.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => run("Marked as paid", () => rpc("set_invoice_status", { p_id: r.id, p_status: "paid" }))}>Mark paid</Button>}
                       {["draft", "approved", "sent"].includes(r.status) && (
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
-                          const reason = window.prompt("Why is this invoice being voided? Its shifts become available to invoice again.");
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={async () => {
+                          const reason = await promptDialog({ title: "Why is this invoice being voided?", description: "Its shifts become available to invoice again.", confirmLabel: "Void invoice", destructive: true });
                           if (reason) void run("Invoice voided", () => rpc("void_invoice", { p_id: r.id, p_reason: reason }));
                         }}>Void</Button>
                       )}

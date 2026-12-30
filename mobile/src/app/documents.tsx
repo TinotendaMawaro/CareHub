@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { DocRow } from '@/components/documents';
+import { ReadAndSignCard, fetchToSign, type ToSign } from '@/components/read-and-sign';
 import { Banner, Button, Card, Empty, Input, Label, Screen, colors } from '@/components/ui';
 import { useSession } from '@/hooks/use-session';
 import { DOC_SELECT, type Doc, WORKER_DOC_CATEGORIES, isValidYmd, needsRenewal } from '@/lib/documents';
@@ -11,9 +12,12 @@ import { supabase } from '@/lib/supabase';
 import { uploadLocalFile } from '@/lib/upload';
 
 const fetchMine = (caregiverId: string) =>
-  supabase.from('documents').select(DOC_SELECT).eq('caregiver_id', caregiverId).order('created_at', { ascending: false });
+  Promise.all([
+    supabase.from('documents').select(DOC_SELECT).eq('caregiver_id', caregiverId).order('created_at', { ascending: false }),
+    fetchToSign(),
+  ]);
 
-/** A support worker's own documents: see what's on file, spot expiries, upload renewals. */
+/** A support worker's own documents (what's on file, expiries, renewals), and client documents they must sign. */
 export default function MyDocuments() {
   const { me, org } = useSession();
   const today = localDate(new Date(), org.timezone);
@@ -26,8 +30,12 @@ export default function MyDocuments() {
   const [expiry, setExpiry] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const apply = useCallback(({ data }: Awaited<ReturnType<typeof fetchMine>>) => {
+  const [toSign, setToSign] = useState<ToSign[]>([]);
+  const [signing, setSigning] = useState<ToSign | null>(null);
+
+  const apply = useCallback(([{ data }, sign]: Awaited<ReturnType<typeof fetchMine>>) => {
     setDocs((data ?? []) as Doc[]);
+    setToSign(sign);
     setLoaded(true);
   }, []);
   const load = useCallback(async () => apply(await fetchMine(caregiverId)), [caregiverId, apply]);
@@ -96,6 +104,7 @@ export default function MyDocuments() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       >
+        <ReadAndSignCard items={toSign} item={signing} onOpen={setSigning} onSigned={load} />
         {attention.length > 0 && (
           <Banner tone="warn" text={`${attention.length} of your documents ${attention.length === 1 ? 'needs' : 'need'} renewing. Upload the new copy below.`} />
         )}

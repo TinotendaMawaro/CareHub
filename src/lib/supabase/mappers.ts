@@ -76,7 +76,14 @@ export function mapClient(r: any): Client {
     profilePictureUrl: str(r.profile_picture_url),
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
-    status: str(r.status) || 'active',
+    status: (str(r.status) || 'active').toLowerCase(),
+    statusChangedAt: dateOrUndef(r.status_changed_at),
+    statusStart: optStr(r.status_start),
+    statusEnd: optStr(r.status_end),
+    archivedAt: dateOrUndef(r.archived_at),
+    gender: optStr(r.gender),
+    nextReviewDate: optStr(r.next_review_date),
+    generalInfo: optStr(r.general_info),
   };
 }
 
@@ -84,7 +91,11 @@ export function toClientRow(d: Partial<Client>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
   if (d.firstName !== undefined) row.first_name = d.firstName;
   if (d.lastName !== undefined) row.last_name = d.lastName;
-  if (d.email !== undefined) row.email = d.email;
+  // email is unique, so "none" must be NULL: two clients with '' would clash.
+  if (d.email !== undefined) row.email = d.email || null;
+  if (d.gender !== undefined) row.gender = d.gender || null;
+  if (d.nextReviewDate !== undefined) row.next_review_date = d.nextReviewDate || null;
+  if (d.generalInfo !== undefined) row.general_info = d.generalInfo.trim() || null;
   if (d.dateOfBirth !== undefined) row.date_of_birth = d.dateOfBirth || null;
   if (d.diagnosis !== undefined) row.diagnosis = d.diagnosis;
   if (d.allergies !== undefined) row.allergies = d.allergies;

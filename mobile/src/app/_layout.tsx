@@ -3,6 +3,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { WebAlertHost } from '@/components/web-alert-host';
 import { SessionProvider, useSession } from '@/hooks/use-session';
 
 function Gate() {
@@ -53,6 +54,7 @@ export default function RootLayout() {
       <SessionProvider>
         <StatusBar style="auto" />
         <Gate />
+        <WebAlertHost />
       </SessionProvider>
     </SafeAreaProvider>
   );

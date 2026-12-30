@@ -29,6 +29,17 @@ export type Client = {
   createdAt: Date;
   updatedAt: Date;
   status: string;
+  /** When the current status began. */
+  statusChangedAt?: Date;
+  /** YYYY-MM-DD: admitted / on hold from / date of passing. */
+  statusStart?: string;
+  /** YYYY-MM-DD: expected return. */
+  statusEnd?: string;
+  archivedAt?: Date;
+  gender?: string;
+  nextReviewDate?: string;
+  /** Free text shown to staff on the client's shifts. */
+  generalInfo?: string;
 };
 
 export type Caregiver = {
@@ -138,7 +149,7 @@ export type Notification = {
   id: string;
   title: string;
   message: string;
-  type: 'shift' | 'incident' | 'report' | 'note';
+  type: 'shift' | 'incident' | 'report' | 'note' | 'client_message';
   timestamp: Date;
   read: boolean;
   data?: any; // Additional data related to the notification
@@ -535,6 +546,8 @@ export type Organisation = {
   requireMfa: boolean;
   minuteInterval: 1 | 5 | 15;
   showTypeTags: boolean;
+  /** Staff read the need-to-know information before each shift starts. */
+  clockInNeedToKnow: boolean;
 };
 
 export type Invoice = {

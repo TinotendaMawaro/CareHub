@@ -15,7 +15,7 @@ import { addMonths, dayLabel, monthGrid, monthLabel } from "@/lib/week";
 import { cn } from "@/lib/utils";
 
 /**
- * A month calendar for one staff member or client, laid out for paper (A4 landscape).
+ * A month calendar for one staff member, client or facility, laid out for paper (A4 landscape).
  * Open from the calendar icon on staff and client pages: /print/calendar?kind=staff&id=...&month=2026-11
  */
 export default function PrintCalendarPage() {
@@ -35,7 +35,8 @@ function PrintCalendar() {
   const { org } = useOrganisation();
   const { types } = useShiftTypes();
   const tz = org.timezone;
-  const kind = params.get("kind") === "client" ? "client" : "staff";
+  const asked = params.get("kind");
+  const kind = asked === "client" || asked === "site" ? asked : "staff";
   const id = params.get("id") ?? "";
   const today = isoToZonedInput(new Date(), tz).slice(0, 10);
   const month = /^\d{4}-\d{2}$/.test(params.get("month") ?? "") ? `${params.get("month")}-01` : `${today.slice(0, 7)}-01`;
@@ -54,14 +55,16 @@ function PrintCalendar() {
     (async () => {
       const from = zonedToIso(`${weeks[0][0]}T00:00`, tz);
       const to = zonedToIso(`${weeks[5][6]}T23:59`, tz);
-      const who = kind === "staff"
+      const who = kind === "site"
+        ? await supabase.from("sites").select("name").eq("id", id).maybeSingle()
+        : kind === "staff"
         ? await supabase.from("caregivers").select("name").eq("id", id).maybeSingle()
         : await supabase.from("clients").select("first_name,last_name").eq("id", id).maybeSingle();
-      const join = kind === "staff" ? "who:shift_workers!inner(caregiver_id)" : "who:shift_clients!inner(client_id)";
+      const join = kind === "staff" ? "who:shift_workers!inner(caregiver_id), " : kind === "client" ? "who:shift_clients!inner(client_id), " : "";
       const res = await supabase
         .from("shifts")
-        .select(`id, date, start_time, end_time, status, is_sleepover, shift_type_id, ${join}, shift_clients(clients(first_name,last_name)), shift_workers(caregivers(name))`)
-        .eq(kind === "staff" ? "who.caregiver_id" : "who.client_id", id)
+        .select(`id, date, start_time, end_time, status, is_sleepover, shift_type_id, ${join}shift_clients(clients(first_name,last_name)), shift_workers(caregivers(name))`)
+        .eq(kind === "staff" ? "who.caregiver_id" : kind === "client" ? "who.client_id" : "site_id", id)
         .eq("deleted", false)
         .gte("start_time", from)
         .lte("start_time", to)
@@ -69,11 +72,11 @@ function PrintCalendar() {
       if (!live) return;
       if (res.error) { setError(res.error.message); return; }
       const w: any = who.data;
-      setName(kind === "staff" ? w?.name ?? "Staff member" : w ? `${w.first_name} ${w.last_name}` : "Client");
+      setName(kind !== "client" ? w?.name ?? (kind === "site" ? "Facility" : "Staff member") : w ? `${w.first_name} ${w.last_name}` : "Client");
       setRows((res.data ?? []).map((s: any) => {
-        const others = kind === "staff"
-          ? (s.shift_clients ?? []).map((c: any) => `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim())
-          : (s.shift_workers ?? []).map((x: any) => x.caregivers?.name).filter(Boolean);
+        const supported = (s.shift_clients ?? []).map((c: any) => `${c.clients?.first_name ?? ""} ${c.clients?.last_name ?? ""}`.trim());
+        const staff = (s.shift_workers ?? []).map((x: any) => x.caregivers?.name).filter(Boolean);
+        const others = kind === "staff" ? supported : kind === "client" ? staff : [...supported, ...staff];
         return {
           id: s.id, start: s.start_time, end: s.end_time, date: s.date, status: s.status,
           label: others.join(", ") || (kind === "client" ? "Staff to be confirmed" : "Client"),
@@ -92,9 +95,9 @@ function PrintCalendar() {
   const totalHours = (rows ?? []).filter((r) => !r.cancelled && r.date.slice(0, 7) === month.slice(0, 7))
     .reduce((a, r) => a + (new Date(r.end).getTime() - new Date(r.start).getTime()) / 3_600_000, 0);
   const go = (n: number) => router.replace(`/print/calendar?kind=${kind}&id=${id}&month=${addMonths(month, n).slice(0, 7)}`);
-  const back = kind === "staff" ? `/dashboard/caregivers/${id}` : `/dashboard/clients/${id}`;
+  const back = kind === "site" ? `/dashboard/facilities/${id}` : kind === "staff" ? `/dashboard/caregivers/${id}` : `/dashboard/clients/${id}`;
 
-  if (!id) return <p className="p-8 text-sm">Choose a staff member or client first.</p>;
+  if (!id) return <p className="p-8 text-sm">Choose a staff member, client or facility first.</p>;
 
   return (
     <div className="min-h-screen bg-background p-4 text-foreground print:bg-white print:p-0 print:text-black sm:p-8">
@@ -110,7 +113,7 @@ function PrintCalendar() {
 
       <header className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-xs uppercase tracking-wide text-muted-foreground print:text-gray-500">{org.name} · {kind === "staff" ? "Staff roster" : "Client schedule"}</p>
+          <p className="text-xs uppercase tracking-wide text-muted-foreground print:text-gray-500">{org.name} · {kind === "staff" ? "Staff roster" : kind === "client" ? "Client schedule" : "Facility calendar"}</p>
           <h1 className="text-2xl font-bold">{name || " "}</h1>
         </div>
         <div className="text-right">
